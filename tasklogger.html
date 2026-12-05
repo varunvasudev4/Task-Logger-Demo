@@ -805,6 +805,18 @@ html.is-touch .pending-card-actions { opacity: 1; }
 .lm-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; }
 /* Search on Code sits at the right end of the tab row; the Masters dropdown tab follows it */
 .lm-tabs .lm-tab-right { margin-left: auto; }
+/* Mapping status block of the Lambda Function form */
+.lmf-map { border: 1px dashed var(--border-md); border-radius: var(--radius-md); padding: 10px; background: var(--bg-secondary); }
+.lmf-map.hidden { display: none; }
+.lmf-map .meta-select, .lmf-map .meta-input { width: 100%; box-sizing: border-box; }
+.lmf-opt { font-weight: 400; color: var(--text-tertiary); font-size: 11px; }
+.lmf-list { max-height: 170px; overflow-y: auto; margin-top: 6px; border: 1px solid var(--border-md); border-radius: var(--radius-md); background: var(--bg); -webkit-overflow-scrolling: touch; }
+.lmf-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border-md); background: transparent; color: var(--text-primary); font: inherit; font-size: 13px; cursor: pointer; word-break: break-all; }
+.lmf-item:last-child { border-bottom: 0; }
+.lmf-item:hover, .lmf-item.selected { background: color-mix(in srgb, var(--purple-mid) 14%, var(--bg)); }
+.lmf-empty { padding: 10px; font-size: 12px; color: var(--text-tertiary); }
+.lmf-picked { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 5px 8px; font-size: 13px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--purple-mid) 16%, var(--bg)); border: 1px solid var(--purple-mid); }
+.lmf-picked span { flex: 1; min-width: 0; word-break: break-all; }
 .lm-tabs .lmm-tab { display: inline-flex; align-items: center; gap: 5px; }
 .lm-tabs .lmm-tab .lmm-caret { font-size: 11px; }
 .lmm-menu { position: fixed; z-index: 120; min-width: 210px; max-width: calc(100vw - 16px); padding: 4px; background: var(--bg); border: 1px solid var(--border-md); border-radius: var(--radius-md); box-shadow: 0 6px 20px rgba(0,0,0,0.18); }
@@ -22450,11 +22462,114 @@ function llmPrefill(storeKey, ctxOverride) {
 
 // Shared form used by the Lambda log popup and the row-edit popup of the Lambda tables.
 function lamFormHTML(storeKey, prefix, cur) {
+  const ldc = storeKey === 'lambdaFunctionColumns' ? lmmLiveDemoCol() : null;
   return getLambdaColumns(storeKey).map((c, i) => {
     let v = cur[c.key] != null ? cur[c.key] : (c.type === 'date' ? todayStr() : '');
     if (c.type === 'date' && v) v = lmParseDate(v, c) || v;   // <input type=date> needs YYYY-MM-DD
-    return `<div class="complete-field"><label class="complete-label">${esc(c.label)}${c.required ? ' <span class="req">*</span>' : ''}</label>${buildDynamicFieldInput(c, prefix + i, v, '', '', '')}</div>`;
+    const isLd = !!(ldc && c.key === ldc.key);
+    // Live / Demo column: choosing Live or Demo reveals the Mapping status block right below it (see lamMap* below)
+    const inp = isLd ? buildDynamicFieldInput(c, prefix + i, v, `lamMapChanged('${prefix}')`, '', '') : buildDynamicFieldInput(c, prefix + i, v, '', '', '');
+    return `<div class="complete-field"><label class="complete-label">${esc(c.label)}${c.required ? ' <span class="req">*</span>' : ''}</label>${inp}</div>` + (isLd ? `<div class="complete-field lmf-map hidden" id="${prefix}map" data-ldcol="${i}"></div>` : '');
   }).join('');
+}
+
+// ── Mapping status block of the Lambda Function form (Add / Edit / New function) ──────────────
+// Appears under the Live / Demo column once Live or Demo is chosen: Mapping status = Individual | Mapping available.
+// Demo: status optional. Live: status mandatory. “Mapping available” shows a searchable list of the OPPOSITE type
+// (Demo → Live functions, Live → Demo functions); the picked one is written into the Live / Demo mapping table
+// (lamLd*) when the record is saved, and that table feeds the project-wise changed function table (lmpPopulate).
+let _lamMap = {};   // prefix → { type, status, pick, q, demos[], lives[], self }
+function lamMapType(v) { const f = String(v == null ? '' : v).trim().toLowerCase(); return /(^|[^a-z])demo([^a-z]|$)/.test(f) ? 'demo' : (/(^|[^a-z])live([^a-z]|$)/.test(f) ? 'live' : ''); }
+function lamMapNameKey() { const nc = (lcdNameCols() || {}).fn; return nc ? nc.key : ''; }
+function lamMapInit(prefix, name) {
+  const box = document.getElementById(prefix + 'map'); if (!box) return;
+  const nameCol = (lcdNameCols() || {}).fn, cols = getLambdaColumns('lambdaFunctionColumns');
+  const info = lmmCollect(), eff = lmmEffectiveMap(info), self = String(name || '').trim().toLowerCase();
+  const raw = lamLdRead(), e = self ? raw[self] : null, st = { type: '', status: '', pick: '', q: '', self: self, info: info, eff: eff };
+  if (e && e.s) st.status = e.s === 'na' ? '' : e.s;
+  if (self) {
+    if (eff[self]) { st.status = 'avail'; st.pick = eff[self]; }   // an existing Demo → Live link
+    else { const d = lmmDemoFor(name); if (d) { st.status = 'avail'; st.pick = d; } }   // an existing Live ← Demo link
+  }
+  _lamMap[prefix] = st;
+  lamMapChanged(prefix);
+}
+function lamMapChanged(prefix) {
+  const box = document.getElementById(prefix + 'map'); if (!box) return;
+  const st = _lamMap[prefix] || (_lamMap[prefix] = { type: '', status: '', pick: '', q: '', self: '', info: lmmCollect(), eff: null });
+  if (!st.eff) st.eff = lmmEffectiveMap(st.info);
+  const el = document.getElementById(prefix + box.dataset.ldcol);
+  const t = lamMapType(el ? el.value : '');
+  if (t !== st.type) { st.pick = ''; st.q = ''; if (st.type && t) st.status = st.status; }
+  st.type = t;
+  lamMapRender(prefix);
+}
+function lamMapOptions(st) {
+  // opposite-type functions not already linked elsewhere (the one linked to this function stays offered)
+  const taken = new Set(Object.keys(st.eff).map(d => st.eff[d].toLowerCase())), self = st.self;
+  if (st.type === 'demo') return st.info.live.filter(n => !taken.has(n.toLowerCase()) || (st.eff[self] || '').toLowerCase() === n.toLowerCase()).filter(n => n.toLowerCase() !== self);
+  return st.info.demo.filter(d => !st.eff[d.toLowerCase()] || st.eff[d.toLowerCase()].toLowerCase() === self).filter(n => n.toLowerCase() !== self);
+}
+function lamMapRender(prefix) {
+  const box = document.getElementById(prefix + 'map'), st = _lamMap[prefix]; if (!box || !st) return;
+  if (!st.type) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const isLive = st.type === 'live', opp = isLive ? 'Demo' : 'Live';
+  let h = `<label class="complete-label">Mapping status${isLive ? ' <span class="req">*</span>' : ' <span class="lmf-opt">(optional)</span>'}</label>` +
+    `<select class="meta-select" id="${prefix}map-st" onchange="lamMapStatus('${prefix}', this.value)">` +
+    `<option value=""${st.status ? '' : ' selected'}>${isLive ? 'Select…' : '— none —'}</option>` +
+    `<option value="ind"${st.status === 'ind' ? ' selected' : ''}>Individual</option><option value="avail"${st.status === 'avail' ? ' selected' : ''}>Mapping available</option></select>`;
+  if (st.status === 'avail') {
+    h += `<label class="complete-label" style="margin-top:8px">Map to ${opp} function</label>` +
+      `<input type="text" class="meta-input" id="${prefix}map-q" autocomplete="off" spellcheck="false" placeholder="Search ${opp.toLowerCase()} functions…" value="${esc(st.q)}" oninput="lamMapSearch('${prefix}', this.value)" />` +
+      (st.pick ? `<div class="lmf-picked"><i class="ti ti-link"></i> <span>${esc(st.pick)}</span><button type="button" class="btn-icon" title="Remove" aria-label="Remove mapping" onclick="lamMapPick('${prefix}', '')"><i class="ti ti-x"></i></button></div>` : '') +
+      `<div class="lmf-list" id="${prefix}map-list"></div>`;
+  }
+  box.innerHTML = h; box.classList.remove('hidden');
+  if (st.status === 'avail') lamMapFill(prefix);
+}
+function lamMapStatus(prefix, v) { const st = _lamMap[prefix]; if (!st) return; st.status = v; if (v !== 'avail') st.pick = ''; const s = document.getElementById(prefix + 'map-st'); if (s) s.classList.remove('invalid'); lamMapRender(prefix); }
+function lamMapSearch(prefix, q) { const st = _lamMap[prefix]; if (!st) return; st.q = q; lamMapFill(prefix); }
+function lamMapFill(prefix) {
+  const st = _lamMap[prefix], list = document.getElementById(prefix + 'map-list'); if (!st || !list) return;
+  const toks = String(st.q || '').toLowerCase().split(/\s+/).filter(Boolean), all = lamMapOptions(st);
+  const hits = all.filter(n => { const l = n.toLowerCase(); return toks.every(t => l.indexOf(t) !== -1); }).slice(0, 100);
+  list.innerHTML = hits.length ? hits.map(n => `<button type="button" class="lmf-item${n === st.pick ? ' selected' : ''}" data-v="${esc(n)}" onclick="lamMapPick('${prefix}', this.dataset.v)">${esc(n)}</button>`).join('')
+    : `<div class="lmf-empty">${all.length ? 'No matching function' : 'No ' + (st.type === 'live' ? 'Demo' : 'Live') + ' function available to map'}</div>`;
+}
+function lamMapPick(prefix, name) {
+  const st = _lamMap[prefix]; if (!st) return;
+  st.pick = name || ''; if (name) st.q = '';
+  lamMapRender(prefix);
+}
+// Called by Save: Live needs a Mapping status. Returns false (and marks the select) when it is missing.
+function lamMapValidate(prefix) {
+  const st = _lamMap[prefix], box = document.getElementById(prefix + 'map');
+  if (!st || !box || box.classList.contains('hidden')) return true;
+  if (st.type === 'live' && !st.status) { const s = document.getElementById(prefix + 'map-st'); if (s) { s.classList.add('invalid'); if (s.scrollIntoView) s.scrollIntoView({ block: 'center', behavior: 'smooth' }); } return false; }
+  return true;
+}
+// Writes the chosen status / link into the Live / Demo mapping table once the function record is saved.
+function lamMapApply(prefix, name) { lamMapApplySt(_lamMap[prefix], name); }
+function lamMapSnap(prefix) { const st = _lamMap[prefix], box = document.getElementById(prefix + 'map'); return (st && box && !box.classList.contains('hidden')) ? { type: st.type, status: st.status, pick: st.pick } : null; }
+function lamMapApplySt(st, name) {
+  name = String(name || '').trim();
+  if (!st || !st.type || !name) return;
+  if (st.type === 'demo' && !st.status) return;   // Demo: mapping status is optional — nothing to record
+  const raw = lamLdRead(), key = name.toLowerCase(), now = Date.now(), t = st.type;
+  const unlink = (liveName, exceptKey) => { const l = String(liveName).toLowerCase(); Object.keys(raw).forEach(k => { if (k !== exceptKey && raw[k].live && raw[k].live.toLowerCase() === l) raw[k] = lmmKeepCls(raw[k], { live: '', at: now }); }); };
+  if (st.status === 'ind') {
+    if (t === 'live') unlink(name, '');
+    raw[key] = { live: '', at: now, t: t, s: 'ind' };
+  } else if (st.status === 'avail') {
+    if (t === 'demo') { if (st.pick) unlink(st.pick, key); raw[key] = { live: st.pick || '', at: now, t: 'demo', s: 'avail' }; }
+    else {
+      unlink(name, st.pick ? st.pick.toLowerCase() : '');
+      raw[key] = { live: '', at: now, t: 'live', s: 'avail' };
+      if (st.pick) { const dk = st.pick.toLowerCase(); raw[dk] = lmmKeepCls(raw[dk], { live: name, at: now }); }
+    }
+  } else return;
+  lamLdWrite(raw);
+  try { if (lmActiveTab === LMM_TAB) lmmRender(); } catch (e) {}
 }
 function lamFormCollect(storeKey, prefix) {
   const cols = getLambdaColumns(storeKey), values = {};
@@ -22538,6 +22653,7 @@ function llmRender() {
     body.innerHTML = `<div class="llm-hint">${_llm.lcd && isNew ? 'Linking <b>' + esc(_llm.lcdName || '') + '</b> to a completed task — fill in the full details. ' : ''}${needMore ? 'Some required details are still missing — please fill them in. ' : ''}${type === 'new' ? 'Function Columns' : 'Change Columns'} form. Fields marked * are required.${filled ? ' ' + filled + ' field' + (filled === 1 ? ' was' : 's were') + ' filled in from the task.' : ''}</div>` +
       `<div class="llm-form">` + lamFormHTML(st, 'llf-', cur) + `</div>`;
     if (needMore) lamFormCollect(st, 'llf-');   // marks the empty required fields right away
+    if (st === 'lambdaFunctionColumns') { const nk = lamMapNameKey(); lamMapInit('llf-', nk ? cur[nk] : ''); }
     foot.innerHTML = `<button type="button" class="btn" onclick="llmBack()">Back</button><button type="button" class="btn btn-primary" onclick="llmSaveEntry()"><i class="ti ti-check"></i> ${isNew ? 'Add entry' : 'Update entry'}</button>`;
   } else {
     const link = _llm.mode === 'link';
@@ -22581,9 +22697,12 @@ function llmRemove(i) { if (!_llm) return; _llm.entries.splice(i, 1); _llm.dirty
 function llmSaveEntry() {
   if (!_llm) return;
   const r = lamFormCollect(LLM_TYPES[_llm.formType].store, 'llf-');
+  const isFn = LLM_TYPES[_llm.formType].store === 'lambdaFunctionColumns', mapOk = isFn ? lamMapValidate('llf-') : true;   // Live: Mapping status is mandatory
   if (r.bad) { if (r.bad.scrollIntoView) r.bad.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-  if (_llm.editIdx != null) { const old = _llm.entries[_llm.editIdx]; _llm.entries[_llm.editIdx] = { type: _llm.formType, rid: old.rid, values: r.values }; }
-  else _llm.entries.push({ type: _llm.formType, values: r.values });
+  if (!mapOk) return;
+  const mapSnap = isFn ? lamMapSnap('llf-') : null;   // written to the Live / Demo mapping when the entries are committed
+  if (_llm.editIdx != null) { const old = _llm.entries[_llm.editIdx]; _llm.entries[_llm.editIdx] = { type: _llm.formType, rid: old.rid, values: r.values, map: mapSnap }; }
+  else _llm.entries.push({ type: _llm.formType, values: r.values, map: mapSnap });
   _llm.dirty = true; _llm.view = 'list'; _llm.editIdx = null;
   if (_llm.lcd) { _llm.lcd = false; llmSubmit(); return; }   // from the Lambda changes popup: the form is the whole job, save and link now
   llmRender();
@@ -22605,6 +22724,7 @@ function lambdaCommitLinked(linkId, entries) {
     store = store.filter(r => !(r && r.taskId != null && String(r.taskId) === String(linkId) && !keep.has(r.id)));
     const removed = before - store.length;
     staged.forEach(e => {
+      if (e.map && t === 'new') { const nk = lamMapNameKey(); try { lamMapApplySt(e.map, nk ? e.values[nk] : ''); } catch (er) {} }
       const rec = e.rid ? store.find(r => r && r.id === e.rid) : null;
       if (rec) { rec.values = Object.assign({}, e.values); rec.updatedAt = now; }
       else {
@@ -23719,9 +23839,9 @@ function lmRenderAll() {
 function lmRenderTabs() {
   const el = document.getElementById('lm-tabs');
   if (!el) return;
-  el.innerHTML = LM_TABS.concat([LMS_TAB]).map(k =>
-    `<button type="button" class="tab-btn ${k === lmActiveTab ? 'active' : ''}${k === LMS_TAB ? ' lm-tab-right' : ''}" onclick="lmSwitchTab('${k}')"><i class="ti ${LM_TAB_ICONS[k]}" style="font-size:13px"></i> ${esc(LM_TAB_LABELS[k])}</button>`
-  ).join('') + lmmTabHtml() + lmpTabHtml();
+  const tabBtn = k => `<button type="button" class="tab-btn ${k === lmActiveTab ? 'active' : ''}${k === LMS_TAB ? ' lm-tab-right' : ''}" onclick="lmSwitchTab('${k}')"><i class="ti ${LM_TAB_ICONS[k]}" style="font-size:13px"></i> ${esc(LM_TAB_LABELS[k])}</button>`;
+  // Functions, Changes, then the Projects dropdown right next to them; Search on Code and Masters stay at the right end
+  el.innerHTML = LM_TABS.map(tabBtn).join('') + lmpTabHtml() + tabBtn(LMS_TAB) + lmmTabHtml();
 }
 function lmRenderToolbar() {
   const el = document.getElementById('lm-toolbar');
@@ -24585,6 +24705,7 @@ function lmEditOpen(id) {
   document.getElementById('lme-title').textContent = 'Edit ' + LAMBDA_COLUMN_STORES[k].noun;
   document.getElementById('lme-body').innerHTML = `<div class="llm-hint">${esc(LAMBDA_COLUMN_STORES[k].title)} form. Fields marked * are required.</div><div class="llm-form">` + lamFormHTML(k, 'lme-', rec.values || {}) + `</div>`;
   document.getElementById('lm-edit-modal').classList.remove('hidden');
+  if (k === 'lambdaFunctionColumns') { const nk = lamMapNameKey(); lamMapInit('lme-', nk && rec.values ? rec.values[nk] : ''); }
 }
 // ── Add entry (+ in the table header's action column): same form as Edit, blank, with a duplicate check ──
 // Duplicate = an existing record with the same value in EVERY column flagged "Duplicate check" in the
@@ -24643,6 +24764,7 @@ function lmAddOpen(opts) {
   document.getElementById('lme-title').textContent = opts.lcd ? 'Save ' + LAMBDA_COLUMN_STORES[k].noun + (opts.name ? ' — ' + opts.name : '') : 'Add ' + LAMBDA_COLUMN_STORES[k].noun;
   document.getElementById('lme-body').innerHTML = `<div class="llm-hint">${opts.lcd ? 'Saved to the ' + esc(LAMBDA_COLUMN_STORES[k].title) + ' table only — it is not linked to any task. ' : esc(LAMBDA_COLUMN_STORES[k].title) + ' form. '}Fields marked * are required.</div><div class="llm-form">` + lamFormHTML(k, 'lme-', opts.seed || {}) + `</div>`;
   document.getElementById('lm-edit-modal').classList.remove('hidden');
+  if (k === 'lambdaFunctionColumns') { const nk = lamMapNameKey(); lamMapInit('lme-', nk && opts.seed ? opts.seed[nk] : ''); }
 }
 function lmEditClose() {
   const m = document.getElementById('lm-edit-modal');
@@ -24694,10 +24816,14 @@ function lmEditSave() {
   if (!_lme) return;
   const k = _lme.k, id = _lme.id;
   const r = lamFormCollect(k, 'lme-');
+  const isFn = k === 'lambdaFunctionColumns', mapOk = isFn ? lamMapValidate('lme-') : true;   // Live: Mapping status is mandatory
   if (r.bad) { if (r.bad.scrollIntoView) r.bad.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-  if (id == null) { lmResolveEntries(k, r.values, null, list => lmAddRecords(k, list), 'Add new only'); return; }
+  if (!mapOk) return;
+  const snap = isFn ? lamMapSnap('lme-') : null, nk = isFn ? lamMapNameKey() : '', fnName = nk ? r.values[nk] : '';
+  const done = list => { if (snap) lamMapApplySt(snap, fnName); };
+  if (id == null) { lmResolveEntries(k, r.values, null, list => { lmAddRecords(k, list); done(); }, 'Add new only'); return; }
   if (!readLambdaStore(k).some(x => x && x.id === id)) { alert('This record no longer exists.'); lmEditClose(); lmRenderAll(); return; }
-  lmResolveEntries(k, r.values, id, list => lmApplyEditSplit(k, id, list), 'Save new only');
+  lmResolveEntries(k, r.values, id, list => { lmApplyEditSplit(k, id, list); done(); }, 'Save new only');
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && _lme && document.getElementById('confirm-overlay').classList.contains('hidden')) lmEditClose();
