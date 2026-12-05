@@ -22790,7 +22790,8 @@ function lmmLiveDemoCol() {
 //   demo / live  = flagged (or named) Demo / Live, or classified by the user in “Not mapped” as Mapping available
 //   ind          = classified Individual
 //   naOther      = classified No mapping available but not as Demo (Demo ones stay in demo with the na flag)
-//   unm          = nothing of the above yet → the Not mapped table; { name, type } with type prefilled from the Live/Demo column
+//   unm          = nothing of the above yet; { name, type } with type prefilled from the Live/Demo column. The Not mapped table (lmmRenderLiveDemo) shows these
+//                  PLUS every Demo still in To be mapped and every Live not linked to a Demo, i.e. all functions not in Mapped / Individuals / No mapping available
 function lmmCollect() {
   const nameCol = (lcdNameCols() || {}).fn, flagCol = lmmLiveDemoCol(), raw = lamLdRead();
   const res = new Map();   // lower → { name, kind, flag }
@@ -22865,6 +22866,15 @@ function lmmRenderLiveDemo(body) {
   const naIdx = idx.filter(i => isNa(info.demo[i]));
   const toBeIdx = idx.filter(i => !map[info.demo[i].toLowerCase()] && !isNa(info.demo[i]));
   const naCount = naIdx.length + info.naOther.length;
+  // Not mapped = every function that is NOT in the Mapped, Individuals or No mapping available tables:
+  // unclassified ones + Demo functions still waiting in To be mapped + Live functions not linked to a Demo.
+  const linkedLive = new Set(Object.keys(map).map(k => map[k].toLowerCase()));
+  const userCls = n => { const e = raw[n.toLowerCase()]; return !!(e && e.s === 'avail' && e.t); };   // classified by the user, so its Live/Demo stays editable
+  const notMapped = info.unm.map(o => ({ name: o.name, type: o.type, fixed: false }))
+    .concat(toBeIdx.map(i => ({ name: info.demo[i], type: 'demo', fixed: !userCls(info.demo[i]) })))
+    .concat(info.live.filter(n => !linkedLive.has(n.toLowerCase())).map(n => ({ name: n, type: 'live', fixed: !userCls(n) })))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  _lmmData.unm = notMapped;
   if (['mapped', 'ind', 'tobe', 'na', 'unm'].indexOf(lmmSub) === -1) lmmSub = 'mapped';
   const nm = d => `<td class="lmm-demo${info.red.has(d.toLowerCase()) ? ' lmm-red' : ''}" title="${esc(d)}">${esc(d)}</td>`;
   const typeLbl = t => t === 'demo' ? 'Demo' : (t === 'live' ? 'Live' : '—');
@@ -22898,14 +22908,14 @@ function lmmRenderLiveDemo(body) {
           : restoreBtn(r.name.toLowerCase(), 'Move back to Not mapped')) + `</tr>`).join(''))
       : `<div class="lm-empty">No function is marked as having no mapping.<br>Use <b>No mapping</b> in the To be mapped table, or the Mapping status in Not mapped, to move one here.</div>`;
   } else {
-    content = info.unm.length ? tbl('<th>Function</th><th>Live / Demo</th><th>Mapping status</th>', info.unm.map(o => `<tr>${nm(o.name)}${typeSel(o)}${stSel(o)}</tr>`).join(''))
+    content = notMapped.length ? tbl('<th>Function</th><th>Live / Demo</th><th>Mapping status</th>', notMapped.map(o => `<tr>${nm(o.name)}${o.fixed ? `<td class="lmm-type">${typeLbl(o.type)}</td>` : typeSel(o)}${stSel(o)}</tr>`).join(''))
       : `<div class="lm-empty">Every function is already in a mapping table.</div>`;
   }
   const hint = info.hasFlagCol ? '' : `<p class="lmm-hint">No “Live/Demo” column found in the Function Columns master, so only function names containing “demo” / “live” are used.</p>`;
   const sub = (id, label, n) => `<button type="button" class="lmm-subtab${lmmSub === id ? ' active' : ''}" data-sub="${id}">${label} <span class="lmm-n">${n}</span></button>`;
   body.innerHTML = `<div class="lmm-wrap"><div class="lmm-head"><span class="lmm-title">Live / Demo Mapping</span>` +
-    `<span class="lmm-count">${info.demo.length} demo · ${info.live.length} live · ${mappedIdx.length} linked · ${info.ind.length} individual · ${info.unm.length} not mapped</span></div>${hint}` +
-    `<div class="lmm-subtabs" role="tablist">${sub('mapped', 'Mapped', mappedIdx.length)}${sub('ind', 'Individuals', info.ind.length)}${sub('tobe', 'To be mapped', toBeIdx.length)}${sub('na', 'No mapping available', naCount)}${sub('unm', 'Not mapped', info.unm.length)}</div>` +
+    `<span class="lmm-count">${info.demo.length} demo · ${info.live.length} live · ${mappedIdx.length} linked · ${info.ind.length} individual · ${notMapped.length} not mapped</span></div>${hint}` +
+    `<div class="lmm-subtabs" role="tablist">${sub('mapped', 'Mapped', mappedIdx.length)}${sub('ind', 'Individuals', info.ind.length)}${sub('tobe', 'To be mapped', toBeIdx.length)}${sub('na', 'No mapping available', naCount)}${sub('unm', 'Not mapped', notMapped.length)}</div>` +
     content + `</div>`;
   const wrap = body.querySelector('.lmm-wrap');
   if (!wrap) return;
