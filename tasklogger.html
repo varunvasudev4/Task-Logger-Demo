@@ -22859,6 +22859,7 @@ function lmpRender() {
     <div class="lmp-bar">
       <div class="lmp-info"><span class="lmm-title">${esc(lmpSel)}</span><span class="lmm-count" id="lmp-count"></span></div>
       <div class="log-header-actions">
+        <button type="button" class="btn" onclick="lmpPopulate()" title="Fill this table from the Function / Change log records linked to ${esc(lmpSel)} tasks, using the Live / Demo mapping"><i class="ti ti-wand"></i> Fill from change log</button>
         <button type="button" class="btn btn-primary" onclick="lmpAddRow()" title="Add an empty row to ${esc(lmpSel)}"><i class="ti ti-plus"></i> Add row</button>
         <button type="button" class="btn" id="lmp-copy-btn" onclick="lmpCopy(this)"><i class="ti ti-clipboard-copy"></i> Copy</button>
         <button type="button" class="btn btn-danger" id="lmp-del-btn" onclick="lmpDeleteSelected()" disabled><i class="ti ti-trash"></i> Delete</button>
@@ -22963,6 +22964,98 @@ function lmpDeleteSelected() {
     lmpSelected.clear();
     lmpRender();
   }, 'Delete');
+}
+// ── Fill from change log (Projects tab) ─────────────────────────────────────────────────────────────
+// Reads the Function Columns (new function) and Change Columns (change) records that are linked to tasks of the
+// selected project, sorts each function into Demo / Live with the Live / Demo mapping, and writes the table:
+//   • Demo function new / changed  → row gets the Demo Lambda + its mapped Live Lambda; if a demo change is not in
+//                                    Live yet (no later Live change record), Live Date is cleared (= Live needs a
+//                                    deploy) and the change log text of those changes is added to Notes, comma separated.
+//   • Live function with no Demo   → row gets the Live Lambda only (nothing else touched).
+//   • Demo change followed by a Live change (same day or later) = already applied: names kept, Live Date and Notes untouched.
+// Existing rows are matched by Demo / Live name and updated (blank cells filled, notes only get texts they lack),
+// so running it again never duplicates anything.
+function lmpRecProject(rec) {
+  const linkId = rec.taskId, sid = rec.taskSyncId || lamOwnerSyncId(rec);
+  if (linkId == null && !sid) return null;
+  const card = tasks.find(t => t && !isTaskDeleted(t) && linkId != null && String(t.id) === String(linkId)) || (sid ? lamFindTaskBySyncId(sid) : null);
+  if (card && card.project) return String(card.project).trim();
+  const ent = logEntries.find(e => e && e.project && ((linkId != null && ((e.taskId != null && String(e.taskId) === String(linkId)) || ('e' + e.startTs) === String(linkId))) || (sid && e.taskSyncId === sid)));
+  return ent ? String(ent.project).trim() : null;
+}
+function lmpPopulate() {
+  if (!lmpSel) return;
+  const pc = getLambdaColumns(LAMBDA_PROJECT_STORE), pk = k => pc.find(c => c.key === k) || null;
+  const demoC = pk('prj_demo_lambda'), liveC = pk('prj_live_lambda'), notesC = pk('prj_notes'), dateC = pk('prj_live_date');
+  if (!demoC || !liveC) { alert('The Project Columns master needs the Demo Lambda (prj_demo_lambda) and Live Lambda (prj_live_lambda) columns.'); return; }
+  const fk = 'lambdaFunctionColumns', ck = 'lambdaChangeColumns', fCols = getLambdaColumns(fk), cCols = getLambdaColumns(ck), nc = lcdNameCols();
+  if (!nc.fn || !nc.ch) { alert('Function Columns / Change Columns need a Name column.'); return; }
+  const fdc = lcdDateCol(fCols), cdc = lcdDateCol(cCols), lo = x => String(x || '').toLowerCase();
+  const descC = cCols.find(c => c.key === 'chg_change') || cCols.find(c => c !== nc.ch && c !== cdc && /change|descr|summary|detail|remark|note/.test(lo(c.label)));
+  const base = n => lcdBaseName(n).trim().toLowerCase();
+  const info = lmmCollect(), map = lmmEffectiveMap(info);
+  const demoOf = new Map(), liveOf = new Map(), liveToDemo = new Map();   // base lower → display name
+  info.demo.forEach(n => demoOf.set(base(n), n)); info.live.forEach(n => liveOf.set(base(n), n));
+  Object.keys(map).forEach(d => liveToDemo.set(base(map[d]), d));
+  const kindOf = name => { const b = base(name); if (demoOf.has(b)) return 'demo'; if (liveOf.has(b)) return 'live'; if (/demo/.test(b)) return 'demo'; if (/live/.test(b)) return 'live'; return ''; };
+  const proj = lmpSel.toLowerCase();
+  const fns = new Map(); let unlinked = 0;
+  const grab = (store, nameCol, dateCol, isChange) => readLambdaStore(store).forEach(r => {
+    if (!r || !r.values) return;
+    const name = lcdRecName(r, nameCol); if (!name) return;
+    const rp = lmpRecProject(r); if (rp == null) { unlinked++; return; }
+    if (rp.toLowerCase() !== proj) return;
+    const b = base(name); let g = fns.get(b); if (!g) { g = { name: lcdBaseName(name).trim(), acts: [] }; fns.set(b, g); }
+    const iso = dateCol ? lmParseDate(r.values[dateCol.key], dateCol) : '';
+    const text = (isChange && descC && r.values[descC.key] != null) ? String(r.values[descC.key]).replace(/\s*[\r\n]+\s*/g, ' ').trim() : '';
+    g.acts.push({ iso: iso, change: !!isChange, text: text });
+  });
+  grab(fk, nc.fn, fdc, false); grab(ck, nc.ch, cdc, true);
+  if (!fns.size) { alert('No Function / Change records linked to tasks of ' + lmpSel + ' were found.' + (unlinked ? '\n(' + unlinked + ' record(s) are not linked to any task, so their project is unknown.)' : '')); return; }
+  // units: one per Demo function (with its mapped Live), plus Live-only functions
+  const units = new Map(), skipped = [];
+  const unit = (key, demo, live) => { let u = units.get(key); if (!u) { u = { demo: demo, live: live, dActs: [], lActs: [] }; units.set(key, u); } return u; };
+  fns.forEach((g, b) => {
+    const k = kindOf(g.name);
+    if (k === 'demo') {
+      const dn = demoOf.get(b) || g.name, live = map[dn.toLowerCase()] || '';
+      unit('d:' + b, dn, live).dActs.push(...g.acts);
+    } else if (k === 'live') {
+      const dLow = liveToDemo.get(b);
+      if (dLow) { const dn = demoOf.get(base(dLow)) || dLow; unit('d:' + base(dLow), dn, liveOf.get(b) || g.name).lActs.push(...g.acts); }
+      else unit('l:' + b, '', liveOf.get(b) || g.name).lActs.push(...g.acts);
+    } else skipped.push(g.name);
+  });
+  const all = readLambdaStore(LAMBDA_PROJECT_STORE), now = Date.now();
+  const rows = all.filter(r => r && r.project === lmpSel);
+  let added = 0, updated = 0, cleared = 0;
+  const uniq = a => { const seen = new Set(); return a.filter(x => { const l = x.toLowerCase(); if (!x || seen.has(l)) return false; seen.add(l); return true; }); };
+  units.forEach(u => {
+    const dl = u.demo.toLowerCase(), ll = u.live.toLowerCase();
+    let row = rows.find(r => { const v = r.values || {}; return (dl && String(v[demoC.key] || '').trim().toLowerCase() === dl) || (!u.demo && ll && String(v[liveC.key] || '').trim().toLowerCase() === ll); });
+    const liveLatest = u.lActs.map(a => a.iso).filter(Boolean).sort().pop() || '';
+    const pending = u.demo ? u.dActs.filter(a => !liveLatest || !a.iso || a.iso > liveLatest) : [];
+    const texts = uniq(pending.filter(a => a.change).sort((a, b) => (a.iso || '').localeCompare(b.iso || '')).map(a => a.text));
+    let isNew = false;
+    if (!row) { isNew = true; row = { id: 'lm_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 7), project: lmpSel, values: {}, createdAt: now, updatedAt: now }; all.push(row); rows.push(row); }
+    if (!row.values || typeof row.values !== 'object') row.values = {};
+    const v = row.values; let touched = isNew;
+    const setIfBlank = (c, val) => { if (c && val && !String(v[c.key] == null ? '' : v[c.key]).trim()) { v[c.key] = val; touched = true; } };
+    setIfBlank(demoC, u.demo); setIfBlank(liveC, u.live);
+    if (pending.length && dateC && String(v[dateC.key] == null ? '' : v[dateC.key]).trim()) { v[dateC.key] = ''; touched = true; cleared++; }
+    if (texts.length && notesC) {
+      const cur = String(v[notesC.key] == null ? '' : v[notesC.key]).trim(), curL = cur.toLowerCase();
+      const add = texts.filter(t => curL.indexOf(t.toLowerCase()) === -1);
+      if (add.length) { v[notesC.key] = (cur ? cur.replace(/[,\s]+$/, '') + ', ' : '') + add.join(', '); touched = true; }
+    }
+    if (touched) { row.updatedAt = now; if (isNew) added++; else updated++; }
+  });
+  try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the changes (browser storage may be full).'); return; }
+  lmpRender();
+  const msg = [added + ' row(s) added, ' + updated + ' updated, Live Date cleared on ' + cleared + '.'];
+  if (skipped.length) msg.push('Not Demo / Live (skipped): ' + skipped.join(', ') + '.');
+  if (unlinked) msg.push(unlinked + ' record(s) not linked to a task were ignored.');
+  alert(msg.join('\n'));
 }
 function lmpCopy(btn) {
   const cols = getLambdaColumns(LAMBDA_PROJECT_STORE); if (!cols.length) return;
