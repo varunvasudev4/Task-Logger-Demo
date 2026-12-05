@@ -843,6 +843,34 @@ html.is-touch .pending-card-actions { opacity: 1; }
 .lmm-opt:hover, .lmm-opt.active { background: var(--bg-secondary); }
 .lmm-opt.selected { font-weight: 600; color: var(--blue-mid); }
 .lmm-opt-empty { padding: 10px; font-size: 12px; color: var(--text-tertiary); }
+/* Projects tab (Lambda Functions overlay): searchable project dropdown + inline-editable project table */
+.lm-tabs .lmp-tab { display: inline-flex; align-items: center; gap: 5px; }
+.lmp-menu { position: fixed; z-index: 121; width: 270px; max-width: calc(100vw - 16px); padding: 6px; background: var(--bg); border: 1px solid var(--border-md); border-radius: var(--radius-md); box-shadow: 0 6px 20px rgba(0,0,0,0.18); display: flex; flex-direction: column; gap: 6px; }
+.lmp-menu.hidden { display: none; }
+.lmp-list { max-height: min(50vh, 320px); overflow-y: auto; }
+.lmp-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; background: none; border: none; border-radius: var(--radius-md); font: inherit; font-size: 13px; color: var(--text-primary); cursor: pointer; text-align: left; }
+.lmp-item:hover, .lmp-item.active { background: var(--bg-secondary); }
+.lmp-item.selected { font-weight: 600; color: var(--blue-mid); }
+.lmp-item .lmp-n { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary); }
+.lmp-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lmp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.lmp-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.lmp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0 24px; }
+.lmp-table { border-collapse: collapse; width: 100%; }
+.lmp-table th { text-align: left; font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-tertiary); padding: 8px 8px; border-bottom: 1px solid var(--border-md); position: sticky; top: 0; background: var(--bg); z-index: 2; white-space: nowrap; }
+.lmp-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.lmp-table th.lmp-cb, .lmp-table td.lmp-cb { width: 34px; min-width: 34px; text-align: center; padding-left: 10px; }
+.lmp-table td.lmp-cb input { margin-top: 9px; }
+.lmp-table tr.lmp-row-selected td { background: var(--blue-bg); }
+.lmp-cell { width: 100%; min-width: 150px; box-sizing: border-box; }
+textarea.lmp-cell { resize: vertical; min-height: 32px; line-height: 1.35; overflow: hidden; }
+.lmp-cell.invalid { border-color: var(--red-mid); }
+button.lmp-ms { text-align: left; cursor: pointer; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+.lmp-ph { color: var(--text-tertiary); }
+.lmp-chk { width: 18px; height: 18px; margin-top: 7px; cursor: pointer; }
+.lmp-pop { max-height: 280px; min-width: 200px; padding: 4px; }
+.lmp-pop-opt { display: flex; align-items: center; gap: 8px; }
+.lmp-pop-opt input { margin: 0; }
 .lmm-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .lmm-subtab { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--bg); border: 1px solid var(--border-md); border-radius: 999px; font: inherit; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 .lmm-subtab:hover { background: var(--bg-secondary); }
@@ -4578,6 +4606,7 @@ html.ttl-tab .task-card.ttl-lp,html.ttl-ls .task-card.ttl-lp{-webkit-user-select
         <div class="master-nav-group" data-nav-group="lambda" role="presentation">Lambda Logging Masters</div>
         <button class="tab-btn" onclick="switchTab('lambdaFunctionColumns')"><i class="ti ti-function" style="font-size:13px"></i> Function Columns</button>
         <button class="tab-btn" onclick="switchTab('lambdaChangeColumns')"><i class="ti ti-git-pull-request" style="font-size:13px"></i> Change Columns</button>
+        <button class="tab-btn" onclick="switchTab('lambdaProjectColumns')"><i class="ti ti-folders" style="font-size:13px"></i> Project Columns</button>
         <button class="tab-btn" onclick="switchTab('lambdaAutoDetect')"><i class="ti ti-radar" style="font-size:13px"></i> Auto Change Detect</button>
         <button class="tab-btn" onclick="switchTab('lambdaCodeBackup')"><i class="ti ti-folder-code" style="font-size:13px"></i> Code Backup</button>
       </nav>
@@ -4985,6 +5014,7 @@ let masters = {
   logColumns: DEFAULT_LOG_COLUMNS.map(c => ({ ...c })),
   lambdaFunctionColumns: [], // Masters > Lambda Logging Masters > Function Columns (empty config, filled in by the user)
   lambdaChangeColumns: [],   // Masters > Lambda Logging Masters > Change Columns (empty config, filled in by the user)
+  lambdaProjectColumns: [],  // Masters > Lambda Logging Masters > Project Columns (layout of the per-project table in Lambda Functions → Projects)
   // Single consolidated store for every list-type column's options — Projects, Nature of
   // Task, Status, and any custom list the user creates all live here side by side and are
   // all managed from the one "Lists" tab in Masters.
@@ -5953,8 +5983,10 @@ function applyRemoteDashboardConfigIfNewer(remoteParsed) {
 const LAMBDA_DATA_STORES = [
   { field: 'functions', schema: 'lambdaFunctionColumns', key: 'ttl_lambda_functions' },
   { field: 'changes',   schema: 'lambdaChangeColumns',   key: 'ttl_lambda_functions_changes' },
+  { field: 'projects',  schema: 'lambdaProjectColumns',  key: 'ttl_lambda_projects' },  // rows of the per-project tables (Lambda Functions → Projects); merged per record id like the two tables above
   { field: 'detected',  schema: null,                    key: 'ttl_lambda_detected' }   // functions the change-log JSON listed per date (read on a desktop, shown on every device)
 ];   // keys must match CSV_SCHEMAS[*].storageKey
+const LAMBDA_PROJECT_STORE = 'lambdaProjectColumns', LAMBDA_PROJECT_KEY = 'ttl_lambda_projects';
 const LAMBDA_TOMBSTONES_KEY = 'ttl_lambda_tombstones';
 const LAMBDA_TOMBSTONE_TTL_MS = 180 * 86400000;
 
@@ -6175,6 +6207,7 @@ function lambdaRestoreRaw(snap) {
 // like tasks and logs, a restore merges with the cloud copy on the next sync instead of deleting from it.
 function lambdaRestoreFromBackup(b) {
   LAMBDA_DATA_STORES.forEach(st => {
+    if (st.field === 'projects' && !Array.isArray(b.lambdaRecords[st.field])) return;   // backup from before project tables existed: keep what is here
     const src = Array.isArray(b.lambdaRecords[st.field]) ? b.lambdaRecords[st.field] : [];
     const seen = new Set(), out = [];
     src.forEach(r => {
@@ -6598,7 +6631,7 @@ function mergeNonTaskDomains(remoteParsed, opts) {
     // further is needed for either.
     if (changedSet.indexOf('masters') !== -1 && typeof activeMastersTab !== 'undefined' &&
         typeof renderMastersContent === 'function' &&
-        ['columns', 'lists', 'workhours', 'projects', 'natures', 'lambdaFunctionColumns', 'lambdaChangeColumns'].indexOf(activeMastersTab) !== -1) {
+        ['columns', 'lists', 'workhours', 'projects', 'natures', 'lambdaFunctionColumns', 'lambdaChangeColumns', 'lambdaProjectColumns'].indexOf(activeMastersTab) !== -1) {
       renderMastersContent();
     }
   }
@@ -14305,6 +14338,7 @@ function loadState() {
       if (masters.flags.reviewBeforeCopy === undefined) masters.flags.reviewBeforeCopy = !!(masters.emailTemplate && masters.emailTemplate.reviewBeforeCopy);
       if (!Array.isArray(masters.lambdaFunctionColumns)) masters.lambdaFunctionColumns = [];
       if (!Array.isArray(masters.lambdaChangeColumns)) masters.lambdaChangeColumns = [];
+      if (!Array.isArray(masters.lambdaProjectColumns)) masters.lambdaProjectColumns = [];
       // Lambda logging (Masters → User): not set for this user → OFF.
       if (typeof masters.flags.lambdaLoggingEnabled !== 'boolean') masters.flags.lambdaLoggingEnabled = false;
       if (!masters.colorPrefs || typeof masters.colorPrefs !== 'object') masters.colorPrefs = { light: {}, dark: {} };
@@ -14420,7 +14454,8 @@ function loadState() {
       const colsForSweep = [
         ...(masters.logColumns || []),
         ...(Array.isArray(masters.lambdaFunctionColumns) ? masters.lambdaFunctionColumns : []),
-        ...(Array.isArray(masters.lambdaChangeColumns) ? masters.lambdaChangeColumns : [])
+        ...(Array.isArray(masters.lambdaChangeColumns) ? masters.lambdaChangeColumns : []),
+        ...(Array.isArray(masters.lambdaProjectColumns) ? masters.lambdaProjectColumns : [])
       ];
       Object.keys(masters.customLists).forEach(lk => {
         if (PROTECTED_LIST_KEYS.includes(lk)) return;
@@ -17124,7 +17159,7 @@ function toggleTaskCardFieldCollapse(id, key) {
 // unique non-empty values already present for this column in the saved log entries and
 // tasks. The current value is always kept in the options so it never disappears.
 // Unique values already used in one column of a table: 'logColumns' (Task Logger entries/tasks) or a Lambda master.
-const VS_TABLE_LABELS = { logColumns: 'Task Logger', lambdaFunctionColumns: 'Function Columns', lambdaChangeColumns: 'Change Columns' };
+const VS_TABLE_LABELS = { logColumns: 'Task Logger', lambdaFunctionColumns: 'Function Columns', lambdaChangeColumns: 'Change Columns', lambdaProjectColumns: 'Project Columns' };
 function vsColumnsOf(storeKey) { return storeKey === 'logColumns' ? getLogColumns() : getLambdaColumns(storeKey); }
 function vsOwnerStore(col) {
   for (const sk of Object.keys(LAMBDA_COLUMN_STORES)) if (getLambdaColumns(sk).indexOf(col) !== -1) return sk;
@@ -18621,7 +18656,7 @@ function openMasters() {
   _masterNavReturnFocusEl = document.activeElement;
   if (typeof applyMastersTabFilter === 'function') applyMastersTabFilter(false); // Masters button: hides User, Colors, Wallpaper + Synchronization
   if (typeof PROFILE_ONLY_TABS !== 'undefined' && PROFILE_ONLY_TABS.includes(activeMastersTab)) switchTab('lists');
-  if (!isLambdaLoggingEnabled() && (activeMastersTab === 'lambdaFunctionColumns' || activeMastersTab === 'lambdaChangeColumns' || activeMastersTab === 'lambdaAutoDetect' || activeMastersTab === 'lambdaCodeBackup')) switchTab('lists');
+  if (!isLambdaLoggingEnabled() && (activeMastersTab === 'lambdaFunctionColumns' || activeMastersTab === 'lambdaChangeColumns' || activeMastersTab === 'lambdaProjectColumns' || activeMastersTab === 'lambdaAutoDetect' || activeMastersTab === 'lambdaCodeBackup')) switchTab('lists');
   document.getElementById('masters-modal').classList.remove('hidden');
   // Default to user tab so name is easy to set; switch to projects tab otherwise
   const addSec = document.getElementById('master-add-section');
@@ -19158,7 +19193,7 @@ function deleteStandaloneList() {
 
 // ── Column masters: export / import config as JSON (with the lists they use) ──
 const COLUMN_CONFIG_FORMAT = 'tasklogger-column-config';
-const COLUMN_STORE_TITLES = { logColumns: 'Columns', lambdaFunctionColumns: 'Function Columns', lambdaChangeColumns: 'Change Columns' };
+const COLUMN_STORE_TITLES = { logColumns: 'Columns', lambdaFunctionColumns: 'Function Columns', lambdaChangeColumns: 'Change Columns', lambdaProjectColumns: 'Project Columns' };
 let _cfgIoMsg = null;
 function getColumnStore(storeKey) {
   return storeKey === 'logColumns' ? getLogColumns() : getLambdaColumns(storeKey);
@@ -19203,7 +19238,7 @@ function importColumnConfigFile(ev, storeKey) {
     let data;
     try { data = JSON.parse(reader.result); } catch (e) { return fail('not valid JSON.'); }
     if (!data || data.format !== COLUMN_CONFIG_FORMAT || !Array.isArray(data.columns)) return fail('not a column config export.');
-    const TYPES = ['text', 'textarea', 'list', 'multilist', 'searchlist', 'date'];
+    const TYPES = ['text', 'textarea', 'list', 'multilist', 'searchlist', 'date', 'number', 'checkbox'];
     const seen = new Set();
     for (const c of data.columns) {
       if (!c || typeof c !== 'object' || typeof c.key !== 'string' || !c.key || typeof c.label !== 'string') return fail('a column is missing its key or label.');
@@ -19255,7 +19290,8 @@ function getAllListColumns() {
   return [
     ...getLogColumns(),
     ...getLambdaColumns('lambdaFunctionColumns'),
-    ...getLambdaColumns('lambdaChangeColumns')
+    ...getLambdaColumns('lambdaChangeColumns'),
+    ...getLambdaColumns('lambdaProjectColumns')
   ];
 }
 // Build a unique, storage-safe key for a brand-new custom list.
@@ -19541,7 +19577,7 @@ function renderMastersContent() {
     content.innerHTML = renderColumnsTabHTML();
     return;
   }
-  if (activeMastersTab === 'lambdaFunctionColumns' || activeMastersTab === 'lambdaChangeColumns') {
+  if (activeMastersTab === 'lambdaFunctionColumns' || activeMastersTab === 'lambdaChangeColumns' || activeMastersTab === 'lambdaProjectColumns') {
     content.innerHTML = renderLambdaColumnsTabHTML(activeMastersTab);
     return;
   }
@@ -21462,7 +21498,7 @@ function wpBindStage() {
 // Masters tabs visible when the popup is opened from the header photo (User, Colors,
 // Wallpaper and Synchronization). The Masters button shows every other tab.
 const PROFILE_ONLY_TABS = ['user', 'colors', 'wallpaper', 'sync'];
-const LAMBDA_ONLY_TABS = ['lambdaFunctionColumns', 'lambdaChangeColumns', 'lambdaAutoDetect', 'lambdaCodeBackup'];
+const LAMBDA_ONLY_TABS = ['lambdaFunctionColumns', 'lambdaChangeColumns', 'lambdaProjectColumns', 'lambdaAutoDetect', 'lambdaCodeBackup'];
 let _mastersProfileMode = false;
 function applyMastersTabFilter(profileOnly) {
   _mastersProfileMode = !!profileOnly;
@@ -21887,7 +21923,8 @@ function addCustomColumn() {
 // masters.lambdaChangeColumns. They never touch masters.logColumns or the task/log screens.
 const LAMBDA_COLUMN_STORES = {
   lambdaFunctionColumns: { title: 'Function Columns', noun: 'function' },
-  lambdaChangeColumns:   { title: 'Change Columns',   noun: 'change' }
+  lambdaChangeColumns:   { title: 'Change Columns',   noun: 'change' },
+  lambdaProjectColumns:  { title: 'Project Columns',  noun: 'project row' }
 };
 function getLambdaColumns(storeKey) {
   if (!LAMBDA_COLUMN_STORES[storeKey]) return [];
@@ -21901,6 +21938,8 @@ function renderLambdaColumnsTabHTML(storeKey) {
   const meta = LAMBDA_COLUMN_STORES[storeKey];
   const cols = getLambdaColumns(storeKey);
   const TYPE_LABELS = { text: 'Text', textarea: 'Text Area', list: 'Dropdown list', multilist: 'Dropdown list (multi-select)', searchlist: 'Searchable select', date: 'Date' };
+  const isPrj = storeKey === 'lambdaProjectColumns';   // Project Columns: also Number + Checkbox; no filter / sort / duplicate options (the project table has none)
+  if (isPrj) { TYPE_LABELS.number = 'Number'; TYPE_LABELS.checkbox = 'Checkbox (Yes / No)'; }
   const DATE_FORMAT_PRESETS = ['DD-MM-YYYY','YYYY-MM-DD','MM-DD-YYYY','DD/MM/YYYY','MM/DD/YYYY','DD MMM YYYY','ddd, DD MMM YYYY','MMMM D, YYYY'];
   const listOptions = Object.keys(masters.customLists || {});
   const k = "'" + storeKey + "'";
@@ -21946,7 +21985,7 @@ function renderLambdaColumnsTabHTML(storeKey) {
           <input type="checkbox" ${c.required===true?'checked':''} onchange="lcToggleRequired(${k},'${c.key}')" />
           Mandatory
         </label>
-        <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer" title="Offer this column in the Search by list on the Lambda Functions screen">
+        ${isPrj ? '' : `<label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer" title="Offer this column in the Search by list on the Lambda Functions screen">
           <input type="checkbox" ${c.searchable===true?'checked':''} onchange="lcToggleSearchable(${k},'${c.key}')" />
           Searchable
         </label>
@@ -21962,18 +22001,20 @@ function renderLambdaColumnsTabHTML(storeKey) {
         ${isList ? `<label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer" title="Show this column as its own multi-select filter in the Lambda Functions table filter bar (all values selected by default)">
           <input type="checkbox" ${c.searchEntity===true?'checked':''} onchange="lcToggleSearchEntity(${k},'${c.key}')" />
           Search as individual entity
-        </label>` : ''}
+        </label>` : ''}`}
         <button class="btn-icon btn-delete" onclick="lcConfirmDelete(${k},'${c.key}')" title="Delete column"><i class="ti ti-trash"></i></button>
       </div>
     </div>`;
   }).join('');
 
   return `
-    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px">
+    ${isPrj ? `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px">
+      Lambda logging master: <strong>Project Columns</strong>. These columns are the layout of the table shown for each project under <strong>Lambda Functions → Projects</strong> (the dropdown lists the project names from Lists → Projects). Drag rows to reorder, rename the label, choose the input type and mark a field mandatory. Every cell of the project table is edited in place according to the type you choose here (Text, Text Area, Number, Date, Checkbox, dropdown, multi-select, searchable select). Rows are kept separately for each project and are synchronised and backed up with the other Lambda data.
+    </div>` : `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px">
       Lambda logging master: <strong>${meta.title}</strong>. Configure its columns the same way as the
       Columns master — drag rows to reorder, rename the label, choose the input type, mark a field mandatory, and tick Searchable to offer it in the
       Search by list of the Lambda Functions screen, tick Default sort on one column (and switch Ascending / Descending) to sort both Lambda tables by it, tick Duplicate check on the column(s) that together identify a unique entry (an Add entry is blocked when all ticked columns match an existing record), and tick Search as individual entity on a dropdown / multi-select / searchable-select column to give it its own filter there. This master is separate from the Task Logger Columns and is used for later Lambda logging changes.
-    </div>
+    </div>`}
     <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);cursor:pointer;margin-bottom:12px;padding:8px 10px;border:1px solid var(--border);border-radius:8px" title="Decides whether the Copy button above the ${esc(meta.title)} table includes the column header row">
       <input type="checkbox" ${lmCopyWithHeader(storeKey) ? 'checked' : ''} onchange="lcToggleCopyHeader(${k})" />
       <span><strong>Copy with header</strong> — include the column names as the first row when copying the ${esc(meta.title)} table. Off by default (data rows only).</span>
@@ -21990,6 +22031,7 @@ function renderLambdaColumnsTabHTML(storeKey) {
         <option value="multilist">Dropdown list (multi-select)</option>
         <option value="searchlist">Searchable select</option>
         <option value="date">Date</option>
+        ${isPrj ? '<option value="number">Number</option><option value="checkbox">Checkbox (Yes / No)</option>' : ''}
       </select>
       <button class="btn btn-primary" onclick="lcAddColumn(${k})"><i class="ti ti-plus"></i> Add Column</button>
     </div>
@@ -22176,7 +22218,7 @@ function lcAddColumn(storeKey) {
   if (!label) { inp.classList.add('invalid'); return; }
   inp.classList.remove('invalid');
   const type = typeSel ? typeSel.value : 'text';
-  const prefix = storeKey === 'lambdaFunctionColumns' ? 'fn_' : 'chg_';
+  const prefix = storeKey === 'lambdaFunctionColumns' ? 'fn_' : (storeKey === 'lambdaProjectColumns' ? 'prj_' : 'chg_');
   let baseKey = prefix + label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (baseKey === prefix) baseKey = prefix + 'field';
   let key = baseKey, n = 1;
@@ -22690,7 +22732,7 @@ function lmIsOpen() {
 }
 function openLambdaOverlay(tab) {
   if (!isLambdaLoggingEnabled()) return;
-  if (tab && LAMBDA_COLUMN_STORES[tab]) lmActiveTab = tab;
+  if (tab && LAMBDA_COLUMN_STORES[tab] && tab !== LAMBDA_PROJECT_STORE) lmActiveTab = tab;
   LM_TABS.forEach(k => { const s = lmGetState(k); s.fromTouched = false; s.toTouched = false; });
   document.getElementById('lambda-overlay').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
@@ -22705,19 +22747,280 @@ function closeLambdaOverlay() {
   if (el) el.classList.add('hidden');
   document.body.style.overflow = '';
 }
-function lmRefreshIfOpen() { if (lmIsOpen() && lmActiveTab !== LMS_TAB) lmRenderAll(); }
+function lmRefreshIfOpen() {
+  if (!lmIsOpen() || lmActiveTab === LMS_TAB) return;
+  // a background refresh (sync, master edit) must not pull the cell being typed in out from under the person
+  if (lmActiveTab === LMP_TAB) { const a = document.activeElement; if (a && a.closest && a.closest('#lmp-table')) return; }
+  lmRenderAll();
+}
 function lmSwitchTab(k) {
-  if (!LAMBDA_COLUMN_STORES[k] && k !== LMS_TAB && k !== LMM_TAB) return;
+  if ((!LAMBDA_COLUMN_STORES[k] || k === LAMBDA_PROJECT_STORE) && k !== LMS_TAB && k !== LMM_TAB && k !== LMP_TAB) return;
   if (lmActiveTab === LMS_TAB && k !== LMS_TAB) { try { lmsClear(); } catch (e) {} }   // leaving Search on Code drops its results
   try { lmmCloseAll(); } catch (e) {}
   lmActiveTab = k;
-  if (k === LMS_TAB || k === LMM_TAB) { lmRenderAll(); return; }
+  if (k === LMS_TAB || k === LMM_TAB || k === LMP_TAB) { lmRenderAll(); return; }
   const s = lmGetState(k); s.fromTouched = false; s.toTouched = false;   // date range re-defaults on every tab visit
   lmRenderAll();
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && lmIsOpen() && !document.querySelector('.modal-overlay:not(.hidden)')) closeLambdaOverlay();
 });
+
+// ── Projects tab (Lambda Functions overlay, right of the Masters tab) ───────
+// The tab header is a SEARCHABLE dropdown of the project names in Masters → Lists → Projects. Picking one
+// shows that project's table: its columns (label + type) come from Masters → Lambda Logging Masters →
+// Project Columns, and every cell is edited in place according to its column type. Rows live in
+// ttl_lambda_projects as { id, project, values:{colKey:value}, updatedAt } — they ride on the Lambda records
+// sync / backup (LAMBDA_DATA_STORES) and are written through writeLambdaStore (tombstones, newer-wins stamps).
+const LMP_TAB = 'lambdaProjects';
+let lmpSel = '';                 // project chosen in the dropdown ('' = none yet → the tab reads "Projects")
+const lmpSelected = new Set();   // ticked row ids (not persisted)
+function lmpProjects() { return ((masters.customLists && masters.customLists.projects) || []).map(String).filter(Boolean); }
+function lmpRowsOf(project) { return readLambdaStore(LAMBDA_PROJECT_STORE).filter(r => r && r.project === project); }
+function lmpTabHtml() {
+  return `<button type="button" class="tab-btn lmm-tab lmp-tab ${lmActiveTab === LMP_TAB ? 'active' : ''}" id="lmp-tab-btn" aria-haspopup="menu" aria-expanded="false" title="Projects" onclick="lmpTabClick(this)">` +
+    `<i class="ti ti-folders" style="font-size:13px"></i> <span class="lmm-tab-label">${esc(lmpSel || 'Projects')}</span><i class="ti ti-chevron-down lmm-caret"></i></button>`;
+}
+function lmpMenuEl() {
+  let m = document.getElementById('lmp-menu');
+  if (!m) {
+    const ov = document.getElementById('lambda-overlay'); if (!ov) return null;
+    m = document.createElement('div'); m.id = 'lmp-menu'; m.className = 'lmp-menu hidden'; m.setAttribute('role', 'menu');
+    ov.appendChild(m);
+  }
+  return m;
+}
+function lmpMenuIsOpen() { const m = document.getElementById('lmp-menu'); return !!(m && !m.classList.contains('hidden')); }
+function lmpTabClick(btn) {
+  if (lmpMenuIsOpen()) { lmpMenuClose(); return; }
+  try { lmmCloseAll(); } catch (e) {}
+  const m = lmpMenuEl(); if (!m) return;
+  m.innerHTML = `<div class="lmm-menu-head" style="padding:2px 4px">Projects</div>` +
+    `<div class="lmm-search" style="margin:0;max-width:none"><i class="ti ti-search"></i><input id="lmp-q" class="lm-input lmm-q" type="text" placeholder="Search projects…" autocomplete="off" aria-label="Search projects" oninput="lmpFillList(this.value)" onkeydown="lmpMenuKey(event)" /></div>` +
+    `<div class="lmp-list" id="lmp-list"></div>`;
+  m.classList.remove('hidden');
+  lmpFillList('');
+  const r = btn.getBoundingClientRect(), vw = window.innerWidth, w = m.offsetWidth || 270;
+  m.style.top = (r.bottom + 4) + 'px';
+  m.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  // focus the search box only where there is a hardware keyboard; on a phone the on-screen keyboard would cover the list
+  if (window.matchMedia && window.matchMedia('(hover: hover)').matches) setTimeout(() => { const i = document.getElementById('lmp-q'); if (i) i.focus(); }, 0);
+}
+function lmpMenuClose() {
+  const m = document.getElementById('lmp-menu'); if (m) m.classList.add('hidden');
+  const b = document.getElementById('lmp-tab-btn'); if (b) b.setAttribute('aria-expanded', 'false');
+}
+function lmpFillList(q) {
+  const list = document.getElementById('lmp-list'); if (!list) return;
+  const toks = lmSearchTokens(q), all = lmpProjects(), counts = {};
+  readLambdaStore(LAMBDA_PROJECT_STORE).forEach(r => { if (r && r.project) counts[r.project] = (counts[r.project] || 0) + 1; });
+  const hits = all.filter(p => { const l = p.toLowerCase(); return toks.every(t => l.indexOf(t) !== -1); });
+  list.innerHTML = hits.length
+    ? hits.map((p, i) => `<button type="button" class="lmp-item${p === lmpSel ? ' selected' : ''}${toks.length && i === 0 ? ' active' : ''}" role="menuitem" data-p="${esc(p)}" onclick="lmpPick(this.dataset.p)"><i class="ti ti-folder"></i><span>${esc(p)}</span>${counts[p] ? `<span class="lmp-n" title="Rows in this project">${counts[p]}</span>` : ''}</button>`).join('')
+    : `<div class="lmm-opt-empty">${all.length ? 'No project matches “' + esc(String(q || '').trim()) + '”.' : 'No projects yet — add them in Masters → Lists → Projects.'}</div>`;
+}
+function lmpMenuKey(e) {
+  const items = Array.from(document.querySelectorAll('#lmp-list .lmp-item')); if (!items.length) return;
+  let i = items.findIndex(x => x.classList.contains('active'));
+  if (e.key === 'ArrowDown') { e.preventDefault(); i = Math.min(items.length - 1, i + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); i = Math.max(0, i - 1); }
+  else if (e.key === 'Enter') { e.preventDefault(); const a = items[i >= 0 ? i : 0]; if (a) lmpPick(a.dataset.p); return; }
+  else return;
+  items.forEach((x, n) => x.classList.toggle('active', n === i));
+  if (items[i]) items[i].scrollIntoView({ block: 'nearest' });
+}
+function lmpPick(name) {
+  if (lmpProjects().indexOf(name) === -1) return;
+  lmpSel = name;
+  lmpSelected.clear();
+  lmpMenuClose();
+  lmSwitchTab(LMP_TAB);
+}
+function lmpOpenMaster() { openMasters(); switchTab(LAMBDA_PROJECT_STORE); }
+
+// ── the project table ──
+function lmpRender() {
+  const body = document.getElementById('lm-body'); if (!body) return;
+  lmpPopClose();
+  if (!lmpSel) { body.innerHTML = `<div class="lm-empty">Pick a project from the <b>Projects</b> tab dropdown.</div>`; return; }
+  if (lmpProjects().indexOf(lmpSel) === -1) { body.innerHTML = `<div class="lm-empty">“${esc(lmpSel)}” is no longer in the Projects list. Pick another project from the <b>Projects</b> tab dropdown.</div>`; return; }
+  const cols = getLambdaColumns(LAMBDA_PROJECT_STORE);
+  if (!cols.length) {
+    body.innerHTML = `<div class="lm-empty">No columns are configured in the Project Columns master yet.<br><button type="button" class="btn" style="margin-top:10px" onclick="lmpOpenMaster()"><i class="ti ti-settings"></i> Open the master</button></div>`;
+    return;
+  }
+  const rows = lmpRowsOf(lmpSel), ids = new Set(rows.map(r => r.id));
+  Array.from(lmpSelected).forEach(id => { if (!ids.has(id)) lmpSelected.delete(id); });
+  const prev = body.querySelector('.lmp-scroll'), top = prev ? prev.scrollTop : 0, left = prev ? prev.scrollLeft : 0;
+  const dl = c => 'lmp-dl-' + String(c.key).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const lists = cols.filter(c => c.type === 'searchlist').map(c => `<datalist id="${dl(c)}">${getSearchListOptions(c, '').map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>`).join('');
+  body.innerHTML = `<div class="lmp-wrap" id="lmp-wrap">
+    <div class="lmp-bar">
+      <div class="lmp-info"><span class="lmm-title">${esc(lmpSel)}</span><span class="lmm-count" id="lmp-count"></span></div>
+      <div class="log-header-actions">
+        <button type="button" class="btn btn-primary" onclick="lmpAddRow()" title="Add an empty row to ${esc(lmpSel)}"><i class="ti ti-plus"></i> Add row</button>
+        <button type="button" class="btn" id="lmp-copy-btn" onclick="lmpCopy(this)"><i class="ti ti-clipboard-copy"></i> Copy</button>
+        <button type="button" class="btn btn-danger" id="lmp-del-btn" onclick="lmpDeleteSelected()" disabled><i class="ti ti-trash"></i> Delete</button>
+      </div>
+    </div>
+    <div class="lmp-scroll"><table class="lmp-table" id="lmp-table"><thead><tr><th class="lmp-cb"><input type="checkbox" id="lmp-all" aria-label="Select all rows" onchange="lmpToggleAll(this.checked)" /></th>${cols.map(c => `<th title="${esc(c.label)}">${esc(c.label)}${c.required ? ' <span class="req" style="color:var(--red-mid)">*</span>' : ''}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => lmpRowHtml(r, cols)).join('')}</tbody></table>
+      ${rows.length ? '' : '<div class="lm-empty">No rows yet in this project. Use <b>Add row</b>.</div>'}${lists}</div></div>`;
+  const tbl = document.getElementById('lmp-table');
+  tbl.addEventListener('change', lmpOnChange);
+  tbl.addEventListener('input', lmpOnInput);
+  tbl.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.lmp-ms'); if (b) lmpPopOpen(b); });
+  tbl.querySelectorAll('textarea.lmp-cell').forEach(lmpGrow);
+  const sc = body.querySelector('.lmp-scroll'); if (sc) { sc.scrollTop = top; sc.scrollLeft = left; sc.addEventListener('scroll', lmpPopClose, { passive: true }); }
+  lmpSyncUi();
+}
+function lmpRowHtml(r, cols) {
+  const v = r.values || {}, on = lmpSelected.has(r.id);
+  return `<tr data-id="${esc(r.id)}" class="${on ? 'lmp-row-selected' : ''}"><td class="lmp-cb"><input type="checkbox" class="lmp-rcb" ${on ? 'checked' : ''} aria-label="Select row" /></td>` +
+    cols.map(c => `<td>${lmpCellHtml(c, v[c.key])}</td>`).join('') + `</tr>`;
+}
+// One editor per column type (what the Project Columns master says): the cell is the input.
+function lmpCellHtml(c, raw) {
+  const val = raw == null ? '' : String(raw);
+  const a = `data-k="${esc(c.key)}" aria-label="${esc(c.label)}"`, cls = 'lm-input lmp-cell';
+  if (c.type === 'textarea') return `<textarea class="${cls}" ${a} rows="${c.rows > 0 ? c.rows : 2}">${esc(val)}</textarea>`;
+  if (c.type === 'number') return `<input class="${cls}" ${a} type="number" step="any" value="${esc(val)}" />`;
+  if (c.type === 'date') return `<input class="${cls}" ${a} type="date" value="${esc(lmParseDate(val, c) || '')}" />`;
+  if (c.type === 'checkbox') return `<input class="lmp-chk" ${a} type="checkbox" ${/^(yes|true|1|y)$/i.test(val.trim()) ? 'checked' : ''} />`;
+  if (c.type === 'list') {
+    const opts = ((masters.customLists && masters.customLists[c.listSource]) || []).slice();
+    if (val && opts.indexOf(val) === -1) opts.unshift(val);
+    return `<select class="${cls}" ${a}><option value=""></option>${opts.map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  }
+  if (c.type === 'multilist') return `<button type="button" class="${cls} lmp-ms" ${a} data-val="${esc(val)}">${val ? esc(val) : '<span class="lmp-ph">— select —</span>'}</button>`;
+  if (c.type === 'searchlist') return `<input class="${cls}" ${a} type="text" list="lmp-dl-${esc(String(c.key).replace(/[^a-zA-Z0-9_-]/g, '_'))}" autocomplete="off" value="${esc(val)}" />`;
+  return `<input class="${cls}" ${a} type="text" value="${esc(val)}" />`;
+}
+function lmpGrow(t) { t.style.height = 'auto'; if (t.scrollHeight > t.clientHeight) t.style.height = Math.min(t.scrollHeight + 2, 420) + 'px'; }
+function lmpValueOf(el, c) {
+  if (c.type === 'checkbox') return el.checked ? 'Yes' : '';
+  if (c.type === 'multilist') return el.dataset.val || '';
+  return String(el.value == null ? '' : el.value).trim();
+}
+function lmpCommit(id, el) {
+  const c = getLambdaColumnByKey(LAMBDA_PROJECT_STORE, el.dataset.k); if (!c) return;
+  const all = readLambdaStore(LAMBDA_PROJECT_STORE), rec = all.find(r => r && r.id === id); if (!rec) return;
+  const nv = lmpValueOf(el, c);
+  if (c.required && c.type !== 'checkbox') el.classList.toggle('invalid', !nv);
+  if (!rec.values || typeof rec.values !== 'object') rec.values = {};
+  if (String(rec.values[c.key] == null ? '' : rec.values[c.key]) === nv) return;
+  rec.values[c.key] = nv;
+  try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the change (browser storage may be full).'); }
+}
+function lmpOnInput(e) {
+  const t = e.target; if (!t.dataset || !t.dataset.k) return;
+  if (t.tagName === 'TEXTAREA') lmpGrow(t);
+  if (t.type === 'checkbox' || t.type === 'date' || t.tagName === 'SELECT') return;   // these commit on change
+  clearTimeout(t._lmpT);
+  t._lmpT = setTimeout(() => { const tr = t.closest('tr[data-id]'); if (tr) lmpCommit(tr.dataset.id, t); }, 700);   // safety net: typed text is saved even if the field never loses focus
+}
+function lmpOnChange(e) {
+  const t = e.target;
+  if (t.classList && t.classList.contains('lmp-rcb')) {
+    const tr = t.closest('tr'); if (!tr) return;
+    if (t.checked) lmpSelected.add(tr.dataset.id); else lmpSelected.delete(tr.dataset.id);
+    lmpSyncUi(); return;
+  }
+  if (!t.dataset || !t.dataset.k) return;
+  clearTimeout(t._lmpT);
+  const tr = t.closest('tr[data-id]'); if (tr) lmpCommit(tr.dataset.id, t);
+}
+function lmpToggleAll(on) {
+  document.querySelectorAll('#lmp-table tbody tr[data-id]').forEach(tr => { if (on) lmpSelected.add(tr.dataset.id); else lmpSelected.delete(tr.dataset.id); });
+  lmpSyncUi();
+}
+function lmpSyncUi() {
+  const trs = Array.from(document.querySelectorAll('#lmp-table tbody tr[data-id]')), total = trs.length, n = lmpSelected.size;
+  trs.forEach(tr => { const on = lmpSelected.has(tr.dataset.id); const cb = tr.querySelector('.lmp-rcb'); if (cb) cb.checked = on; tr.classList.toggle('lmp-row-selected', on); });
+  const all = document.getElementById('lmp-all');
+  if (all) { all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; all.disabled = total === 0; }
+  const cnt = document.getElementById('lmp-count'); if (cnt) cnt.textContent = total + ' row' + (total === 1 ? '' : 's') + (n ? ' · ' + n + ' selected' : '');
+  const cb = document.getElementById('lmp-copy-btn');
+  if (cb) { cb.innerHTML = '<i class="ti ti-clipboard-copy"></i> Copy' + (n ? ' (' + n + ')' : ''); cb.title = 'Copies the ticked rows, or every row if none are ticked — ' + (lmCopyWithHeader(LAMBDA_PROJECT_STORE) ? 'with' : 'without') + ' the header row (set in Masters → Project Columns)'; }
+  const db = document.getElementById('lmp-del-btn'); if (db) { db.disabled = n === 0; db.innerHTML = '<i class="ti ti-trash"></i> Delete' + (n ? ' (' + n + ')' : ''); }
+}
+function lmpAddRow() {
+  if (!lmpSel || !getLambdaColumns(LAMBDA_PROJECT_STORE).length) return;
+  const all = readLambdaStore(LAMBDA_PROJECT_STORE), now = Date.now();
+  const id = 'lm_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  all.push({ id: id, project: lmpSel, values: {}, createdAt: now, updatedAt: now });
+  try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not add the row (browser storage may be full).'); return; }
+  lmpRender();
+  const tr = document.querySelector('#lmp-table tbody tr[data-id="' + id + '"]');
+  if (tr) { tr.scrollIntoView({ block: 'nearest' }); const f = tr.querySelector('.lmp-cell, .lmp-chk'); if (f && f.tagName !== 'BUTTON') f.focus({ preventScroll: true }); }
+}
+function lmpDeleteSelected() {
+  const n = lmpSelected.size; if (!n) return;
+  showConfirm('Delete selected rows?', n + ' row' + (n === 1 ? '' : 's') + ' will be permanently deleted from ' + lmpSel + '. This cannot be undone.', () => {
+    const ids = new Set(lmpSelected);
+    writeLambdaStore(LAMBDA_PROJECT_STORE, readLambdaStore(LAMBDA_PROJECT_STORE).filter(r => !(r && ids.has(r.id))));
+    lmpSelected.clear();
+    lmpRender();
+  }, 'Delete');
+}
+function lmpCopy(btn) {
+  const cols = getLambdaColumns(LAMBDA_PROJECT_STORE); if (!cols.length) return;
+  let rows = lmpRowsOf(lmpSel); if (lmpSelected.size) rows = rows.filter(r => lmpSelected.has(r.id));
+  if (!rows.length) { alert('There are no rows to copy.'); return; }
+  const data = rows.map(r => cols.map(c => lmDisplayValue(c, r.values && r.values[c.key])));
+  const text = (lmCopyWithHeader(LAMBDA_PROJECT_STORE) ? [cols.map(c => c.label)].concat(data) : data).map(r => r.map(tsvEscape).join('\t')).join('\n');
+  const done = () => { if (!btn) return; btn.innerHTML = '<i class="ti ti-check"></i> Copied'; setTimeout(lmpSyncUi, 1500); };
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) {}
+    document.body.removeChild(ta);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+}
+// Multi-select cell: a popover of checkboxes (fixed-position, so the scrolling table does not clip it).
+let _lmpPop = null;   // { el, btn }
+function lmpPopOpen(btn) {
+  lmpPopClose();
+  const tr = btn.closest('tr[data-id]'), c = getLambdaColumnByKey(LAMBDA_PROJECT_STORE, btn.dataset.k); if (!tr || !c) return;
+  const opts = ((masters.customLists && masters.customLists[c.listSource]) || []).slice();
+  const cur = lmSplitMulti(btn.dataset.val || '', opts);
+  cur.forEach(x => { if (opts.indexOf(x) === -1) opts.push(x); });
+  const el = document.createElement('div'); el.id = 'lmp-pop'; el.className = 'lmm-opts lmp-pop';
+  el.innerHTML = opts.length
+    ? opts.map(o => `<label class="lmm-opt lmp-pop-opt"><input type="checkbox" value="${esc(o)}" ${cur.indexOf(o) !== -1 ? 'checked' : ''} /><span>${esc(o)}</span></label>`).join('')
+    : `<div class="lmm-opt-empty">No options yet — add items to the list in Masters → Lists.</div>`;
+  document.getElementById('lambda-overlay').appendChild(el);
+  const r = btn.getBoundingClientRect(), vh = window.innerHeight, below = vh - r.bottom - 12;
+  el.style.width = Math.max(r.width, 200) + 'px';
+  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
+  if (below < 180 && r.top > below) { el.style.maxHeight = Math.min(280, r.top - 12) + 'px'; el.style.top = Math.max(8, r.top - el.offsetHeight - 4) + 'px'; }
+  else { el.style.maxHeight = Math.max(140, Math.min(280, below)) + 'px'; el.style.top = (r.bottom + 4) + 'px'; }
+  el.addEventListener('change', () => {
+    const v = Array.from(el.querySelectorAll('input:checked')).map(i => i.value).join(' / ');
+    btn.dataset.val = v;
+    btn.innerHTML = v ? esc(v) : '<span class="lmp-ph">— select —</span>';
+    lmpCommit(tr.dataset.id, btn);
+  });
+  _lmpPop = { el: el, btn: btn };
+}
+function lmpPopClose() {
+  const p = document.getElementById('lmp-pop'); if (p && p.parentNode) p.parentNode.removeChild(p);
+  _lmpPop = null;
+}
+document.addEventListener('mousedown', (e) => {
+  if (!lmIsOpen()) return;
+  const t = e.target, within = (sel) => !!(t.closest && t.closest(sel));
+  if (_lmpPop && !within('#lmp-pop') && !(_lmpPop.btn && _lmpPop.btn.contains(t))) lmpPopClose();
+  if (lmpMenuIsOpen() && !within('#lmp-menu') && !within('#lmp-tab-btn')) lmpMenuClose();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !lmIsOpen()) return;
+  if (_lmpPop) { e.stopImmediatePropagation(); lmpPopClose(); return; }
+  if (lmpMenuIsOpen()) { e.stopImmediatePropagation(); lmpMenuClose(); }
+}, true);
 
 // ── Masters tab (Lambda Functions overlay, right of Search on Code) ─────────
 // The tab header is itself a dropdown listing the masters; picking one turns the tab label into
@@ -22764,7 +23067,7 @@ function lmmPick(id) {
   lmmMenuClose();
   lmSwitchTab(LMM_TAB);
 }
-function lmmCloseAll() { lmmMenuClose(); lmmOptsClose(); }
+function lmmCloseAll() { lmmMenuClose(); lmmOptsClose(); try { lmpMenuClose(); lmpPopClose(); } catch (e) {} }
 document.addEventListener('mousedown', (e) => {
   if (!lmIsOpen()) return;
   const t = e.target;
@@ -23207,6 +23510,12 @@ function lmRenderAll() {
     lmEntClose(); lmmRender();
     return;
   }
+  if (lmActiveTab === LMP_TAB) {   // Projects: the chosen project's own editable table, no table bar / filters
+    if (lmBar) lmBar.style.display = 'none';
+    const tbp = document.getElementById('lm-toolbar'); if (tbp) { tbp.innerHTML = ''; tbp.style.display = 'none'; }
+    lmEntClose(); lmpRender();
+    return;
+  }
   if (lmActiveTab === LMS_TAB) {   // Search on Code: own form + result cards, no table bar
     if (lmBar) lmBar.style.display = 'none';
     const tbx = document.getElementById('lm-toolbar'); if (tbx) tbx.style.display = '';
@@ -23224,7 +23533,7 @@ function lmRenderTabs() {
   if (!el) return;
   el.innerHTML = LM_TABS.concat([LMS_TAB]).map(k =>
     `<button type="button" class="tab-btn ${k === lmActiveTab ? 'active' : ''}${k === LMS_TAB ? ' lm-tab-right' : ''}" onclick="lmSwitchTab('${k}')"><i class="ti ${LM_TAB_ICONS[k]}" style="font-size:13px"></i> ${esc(LM_TAB_LABELS[k])}</button>`
-  ).join('') + lmmTabHtml();
+  ).join('') + lmmTabHtml() + lmpTabHtml();
 }
 function lmRenderToolbar() {
   const el = document.getElementById('lm-toolbar');
@@ -25896,9 +26205,10 @@ function getCsvSchemaKey() {
   const sel = document.getElementById('csv-schema-select');
   return (sel && CSV_SCHEMAS[sel.value]) ? sel.value : 'logColumns';
 }
+function lamStoreKeyOf(storeKey) { return storeKey === LAMBDA_PROJECT_STORE ? LAMBDA_PROJECT_KEY : CSV_SCHEMAS[storeKey].storageKey; }
 function readLambdaStore(storeKey) {
   try {
-    const raw = localStorage.getItem(CSV_SCHEMAS[storeKey].storageKey);
+    const raw = localStorage.getItem(lamStoreKeyOf(storeKey));
     const arr = raw ? JSON.parse(raw) : [];
     return Array.isArray(arr) ? arr : [];
   } catch (e) { return []; }
@@ -25910,7 +26220,7 @@ function readLambdaStore(storeKey) {
 //   • the 'lambdaRecords' sync domain is marked changed.
 // opts.silent = a remote-originated or repair write: none of the above (it is not a local edit).
 function writeLambdaStore(storeKey, arr, opts) {
-  const key = CSV_SCHEMAS[storeKey].storageKey;
+  const key = lamStoreKeyOf(storeKey);
   const silent = !!(opts && opts.silent);
   if (silent) { localStorage.setItem(key, JSON.stringify(arr)); return; }
   const before = readLambdaStore(storeKey), now = Date.now();
@@ -30553,7 +30863,7 @@ function clearTodoPlanDate() {
 const RESET_DATA_KEYS = ['ttl_tasks','ttl_log','ttl_todo_items','ttl_todo_counter','ttl_todo_tombstones',
   'ttl_counter','ttl_import_counter','ttl_recurring_plans','ttl_recurring_counter','ttl_break',
   'ttl_sync_queues','ttl_sync_domain_state','ttl_sync_base','ttl_sync_state_meta','ttl_conflict_history',
-  'ttl_lambda_functions','ttl_lambda_functions_changes','ttl_lambda_tombstones'];
+  'ttl_lambda_functions','ttl_lambda_functions_changes','ttl_lambda_projects','ttl_lambda_tombstones'];
 const RESET_PHRASE = 'reset ttl';
 function openResetModal() {
   const inp = document.getElementById('reset-confirm-input');
