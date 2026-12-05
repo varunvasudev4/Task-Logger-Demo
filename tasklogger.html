@@ -842,6 +842,16 @@ html.is-touch .pending-card-actions { opacity: 1; }
 .lmm-subtab:hover { background: var(--bg-secondary); }
 .lmm-subtab.active { background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; border-color: var(--blue-mid); }
 .lmm-subtab .lmm-n { font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary); }
+.lmm-search { position: relative; display: flex; align-items: center; gap: 8px; margin: 0 0 10px; max-width: 520px; }
+.lmm-search > .ti-search { position: absolute; left: 10px; font-size: 14px; color: var(--text-tertiary); pointer-events: none; }
+.lmm-search .lmm-q { width: 100%; padding-left: 30px; padding-right: 30px; }
+.lmm-search .lmm-qclear { position: absolute; right: 6px; border: 0; background: transparent; color: var(--text-tertiary); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+.lmm-search .lmm-qclear:hover { color: var(--text-primary); }
+.lmm-qinfo { font-size: 12px; color: var(--text-tertiary); margin: -4px 0 10px; }
+.lmm-subtab.lmm-hit { background: rgba(255, 193, 7, 0.22); border-color: #e0a800; color: var(--text-primary); font-weight: 600; }
+.lmm-subtab.lmm-hit .lmm-n { color: var(--text-primary); }
+.lmm-subtab.lmm-dim { opacity: 0.55; }
+mark.lmm-mark { background: rgba(255, 193, 7, 0.55); color: inherit; border-radius: 2px; padding: 0 1px; }
 .lmm-table td.lmm-act { width: 1%; white-space: nowrap; text-align: right; }
 .lmm-act-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; background: var(--bg); border: 1px solid var(--border-md); border-radius: var(--radius-md); font: inherit; font-size: 12px; color: var(--text-primary); cursor: pointer; }
 .lmm-act-btn:hover { background: var(--bg-secondary); border-color: var(--blue-mid); }
@@ -22842,6 +22852,8 @@ function lmmStatusCol() {
   return cols.find(c => n(c.label) === 'status') || cols.find(c => n(c.key) === 'status' || n(c.key) === 'fnstatus') || cols.find(c => n(c.label).indexOf('status') !== -1) || null;
 }
 let lmmSub = 'mapped';   // sub tab: 'mapped' | 'ind' | 'tobe' | 'na' | 'unm'
+let lmmQuery = '';       // common keyword search shared by all Live / Demo Mapping tabs
+let _lmmQT = null;       // debounce timer of the search box
 let _lmmLastSub = '';
 let _lmmData = null;   // { demo, live, unm, ind, naOther, red, map (effective: demo lower → live name) } of the table on screen
 function lmmEffectiveMap(info) {
@@ -22875,8 +22887,21 @@ function lmmRenderLiveDemo(body) {
     .concat(info.live.filter(n => !linkedLive.has(n.toLowerCase())).map(n => ({ name: n, type: 'live', fixed: !userCls(n) })))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
   _lmmData.unm = notMapped;
+  // Common keyword search (same rules as the log table: every keyword must be found, "quoted words" stay one phrase).
+  // It only hides rows; indexes into info.demo are kept, so linking / No mapping buttons keep working while filtered.
+  const toks = lmSearchTokens(lmmQuery);
+  const match = (...parts) => { if (!toks.length) return true; const h = parts.join('\n').toLowerCase(); return toks.every(t => h.indexOf(t) !== -1); };
+  const hl = (v) => { const t = String(v == null ? '' : v); if (!toks.length) return esc(t); const re = new RegExp('(' + toks.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'); return t.split(re).map((x, i) => i % 2 ? `<mark class="lmm-mark">${esc(x)}</mark>` : esc(x)).join(''); };
+  const noMatch = (total) => toks.length && total ? `<div class="lm-empty">No function in this tab matches “${esc(lmmQuery.trim())}”.</div>` : '';
+  const naRowsAll = naIdx.map(i => ({ name: info.demo[i], type: 'demo', i: i })).concat(info.naOther.map(o => ({ name: o.name, type: o.type, i: -1 })));
+  const mappedF = mappedIdx.filter(i => match(info.demo[i], map[info.demo[i].toLowerCase()]));
+  const indF = info.ind.filter(o => match(o.name));
+  const toBeF = toBeIdx.filter(i => match(info.demo[i]));
+  const naF = naRowsAll.filter(r => match(r.name));
+  const unmF = notMapped.filter(o => match(o.name));
+  const totalHits = mappedF.length + indF.length + toBeF.length + naF.length + unmF.length;
   if (['mapped', 'ind', 'tobe', 'na', 'unm'].indexOf(lmmSub) === -1) lmmSub = 'mapped';
-  const nm = d => `<td class="lmm-demo${info.red.has(d.toLowerCase()) ? ' lmm-red' : ''}" title="${esc(d)}">${esc(d)}</td>`;
+  const nm = d => `<td class="lmm-demo${info.red.has(d.toLowerCase()) ? ' lmm-red' : ''}" title="${esc(d)}">${hl(d)}</td>`;
   const typeLbl = t => t === 'demo' ? 'Demo' : (t === 'live' ? 'Live' : '—');
   const combo = i => {
     const d = info.demo[i], cur = map[d.toLowerCase()] || '', redCls = cur && info.red.has(cur.toLowerCase()) ? ' lmm-red' : '';
@@ -22890,32 +22915,35 @@ function lmmRenderLiveDemo(body) {
   const stSel = (o) => `<td class="lmm-stat"><select class="lm-input lmm-sel" data-k="${esc(o.name.toLowerCase())}" data-field="status" aria-label="Mapping status"><option value="" selected>Select…</option><option value="na">No mapping available</option><option value="avail">Mapping available</option><option value="ind">Individual</option></select></td>`;
   let content = '';
   if (lmmSub === 'mapped') {
-    content = mappedIdx.length ? tbl('<th>Demo</th><th>Live</th>', mappedIdx.map(i => `<tr>${nm(info.demo[i])}${combo(i)}</tr>`).join(''))
-      : `<div class="lm-empty">Nothing is mapped yet.<br>Link a Demo function to a Live function in <b>To be mapped</b> and it shows up here.</div>`;
+    content = mappedF.length ? tbl('<th>Demo</th><th>Live</th>', mappedF.map(i => `<tr>${nm(info.demo[i])}${combo(i)}</tr>`).join(''))
+      : noMatch(mappedIdx.length) || `<div class="lm-empty">Nothing is mapped yet.<br>Link a Demo function to a Live function in <b>To be mapped</b> and it shows up here.</div>`;
   } else if (lmmSub === 'ind') {
-    content = info.ind.length ? tbl('<th>Function</th><th>Live / Demo</th><th></th>', info.ind.map(o => `<tr>${nm(o.name)}<td>${typeLbl(o.type)}</td>${restoreBtn(o.name.toLowerCase(), 'Move back to Not mapped')}</tr>`).join(''))
-      : `<div class="lm-empty">No individual functions yet.<br>Set the Mapping status of a function to <b>Individual</b> in the Not mapped table and it shows up here.</div>`;
+    content = indF.length ? tbl('<th>Function</th><th>Live / Demo</th><th></th>', indF.map(o => `<tr>${nm(o.name)}<td>${typeLbl(o.type)}</td>${restoreBtn(o.name.toLowerCase(), 'Move back to Not mapped')}</tr>`).join(''))
+      : noMatch(info.ind.length) || `<div class="lm-empty">No individual functions yet.<br>Set the Mapping status of a function to <b>Individual</b> in the Not mapped table and it shows up here.</div>`;
   } else if (lmmSub === 'tobe') {
-    content = toBeIdx.length ? tbl('<th>Demo</th><th>Live</th><th></th>', toBeIdx.map(i => `<tr>${nm(info.demo[i])}${combo(i)}` +
+    content = toBeF.length ? tbl('<th>Demo</th><th>Live</th><th></th>', toBeF.map(i => `<tr>${nm(info.demo[i])}${combo(i)}` +
         `<td class="lmm-act"><button type="button" class="lmm-act-btn" data-act="na" data-i="${i}" title="This Demo has no Live function — move it to No mapping available"><i class="ti ti-ban"></i> No mapping</button></td></tr>`).join(''))
-      : `<div class="lm-empty">${info.demo.length ? 'Nothing left to map.' : 'No Demo functions yet.<br>A function shows up here as soon as its Live/Demo column says Demo, or its name contains “demo”.'}</div>`;
+      : noMatch(toBeIdx.length) || `<div class="lm-empty">${info.demo.length ? 'Nothing left to map.' : 'No Demo functions yet.<br>A function shows up here as soon as its Live/Demo column says Demo, or its name contains “demo”.'}</div>`;
   } else if (lmmSub === 'na') {
-    const rows = naIdx.map(i => ({ name: info.demo[i], type: 'demo', i: i })).concat(info.naOther.map(o => ({ name: o.name, type: o.type, i: -1 })))
+    const rows = naF.slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     content = rows.length ? tbl('<th>Function</th><th>Live / Demo</th><th></th>', rows.map(r => `<tr>${nm(r.name)}<td>${typeLbl(r.type)}</td>` +
         (r.i >= 0 && !(raw[r.name.toLowerCase()] && raw[r.name.toLowerCase()].s)
           ? `<td class="lmm-act"><button type="button" class="lmm-act-btn" data-act="restore" data-i="${r.i}" title="Move back to To be mapped"><i class="ti ti-arrow-back-up"></i> Restore</button></td>`
           : restoreBtn(r.name.toLowerCase(), 'Move back to Not mapped')) + `</tr>`).join(''))
-      : `<div class="lm-empty">No function is marked as having no mapping.<br>Use <b>No mapping</b> in the To be mapped table, or the Mapping status in Not mapped, to move one here.</div>`;
+      : noMatch(naCount) || `<div class="lm-empty">No function is marked as having no mapping.<br>Use <b>No mapping</b> in the To be mapped table, or the Mapping status in Not mapped, to move one here.</div>`;
   } else {
-    content = notMapped.length ? tbl('<th>Function</th><th>Live / Demo</th><th>Mapping status</th>', notMapped.map(o => `<tr>${nm(o.name)}${o.fixed ? `<td class="lmm-type">${typeLbl(o.type)}</td>` : typeSel(o)}${stSel(o)}</tr>`).join(''))
-      : `<div class="lm-empty">Every function is already in a mapping table.</div>`;
+    content = unmF.length ? tbl('<th>Function</th><th>Live / Demo</th><th>Mapping status</th>', unmF.map(o => `<tr>${nm(o.name)}${o.fixed ? `<td class="lmm-type">${typeLbl(o.type)}</td>` : typeSel(o)}${stSel(o)}</tr>`).join(''))
+      : noMatch(notMapped.length) || `<div class="lm-empty">Every function is already in a mapping table.</div>`;
   }
   const hint = info.hasFlagCol ? '' : `<p class="lmm-hint">No “Live/Demo” column found in the Function Columns master, so only function names containing “demo” / “live” are used.</p>`;
-  const sub = (id, label, n) => `<button type="button" class="lmm-subtab${lmmSub === id ? ' active' : ''}" data-sub="${id}">${label} <span class="lmm-n">${n}</span></button>`;
+  const sub = (id, label, n, f) => `<button type="button" class="lmm-subtab${lmmSub === id ? ' active' : ''}${toks.length ? (f > 0 ? ' lmm-hit' : ' lmm-dim') : ''}" data-sub="${id}"${toks.length ? ` title="${f} of ${n} match"` : ''}>${label} <span class="lmm-n">${toks.length ? f + '/' + n : n}</span></button>`;
+  const searchBar = `<div class="lmm-search"><i class="ti ti-search"></i><input id="lmm-q" class="lm-input lmm-q" type="text" value="${esc(lmmQuery)}" placeholder="Search all tabs… (several keywords: all must match)" autocomplete="off" spellcheck="false" aria-label="Search functions in all mapping tabs" />` +
+    (lmmQuery ? `<button type="button" class="lmm-qclear" title="Clear search" aria-label="Clear search">&times;</button>` : '') + `</div>` +
+    (toks.length ? `<div class="lmm-qinfo">${totalHits} matching function${totalHits === 1 ? '' : 's'} across all tabs — tabs with matches are highlighted.</div>` : '');
   body.innerHTML = `<div class="lmm-wrap"><div class="lmm-head"><span class="lmm-title">Live / Demo Mapping</span>` +
-    `<span class="lmm-count">${info.demo.length} demo · ${info.live.length} live · ${mappedIdx.length} linked · ${info.ind.length} individual · ${notMapped.length} not mapped</span></div>${hint}` +
-    `<div class="lmm-subtabs" role="tablist">${sub('mapped', 'Mapped', mappedIdx.length)}${sub('ind', 'Individuals', info.ind.length)}${sub('tobe', 'To be mapped', toBeIdx.length)}${sub('na', 'No mapping available', naCount)}${sub('unm', 'Not mapped', notMapped.length)}</div>` +
+    `<span class="lmm-count">${info.demo.length} demo · ${info.live.length} live · ${mappedIdx.length} linked · ${info.ind.length} individual · ${notMapped.length} not mapped</span></div>${hint}` + searchBar +
+    `<div class="lmm-subtabs" role="tablist">${sub('mapped', 'Mapped', mappedIdx.length, mappedF.length)}${sub('ind', 'Individuals', info.ind.length, indF.length)}${sub('tobe', 'To be mapped', toBeIdx.length, toBeF.length)}${sub('na', 'No mapping available', naCount, naF.length)}${sub('unm', 'Not mapped', notMapped.length, unmF.length)}</div>` +
     content + `</div>`;
   const wrap = body.querySelector('.lmm-wrap');
   if (!wrap) return;
@@ -22925,6 +22953,18 @@ function lmmRenderLiveDemo(body) {
     lmmSetClass(t.dataset.k, t.dataset.field, t.value, t);
   });
   wrap.addEventListener('scroll', lmmOptsClose, { passive: true });
+  const qi = wrap.querySelector('#lmm-q');
+  const qApply = (v, keepFocus) => {
+    lmmQuery = v; _lmmLastSub = '';   // new search: start at the top
+    const pos = qi ? qi.selectionStart : 0;
+    lmmRender();
+    const n = document.getElementById('lmm-q');
+    if (n && keepFocus) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} }
+  };
+  if (qi) {
+    qi.addEventListener('input', () => { lmmQuery = qi.value; clearTimeout(_lmmQT); _lmmQT = setTimeout(() => qApply(qi.value, true), 150); });
+    qi.addEventListener('keydown', (e) => { if (e.key === 'Escape' && qi.value) { e.preventDefault(); clearTimeout(_lmmQT); qApply('', true); } });
+  }
   wrap.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('lmm-in')) { t.select(); lmmOptsOpen(t); } });
   wrap.addEventListener('focusout', (e) => { const t = e.target; if (t.classList && t.classList.contains('lmm-in')) { lmmOptsClose(); t.value = t.dataset.cur || ''; } });
   wrap.addEventListener('input', (e) => { const t = e.target; if (t.classList && t.classList.contains('lmm-in')) { if (!_lmm || _lmm.inp !== t) lmmOptsOpen(t); if (!_lmm) return; _lmm.q = t.value.trim().toLowerCase(); _lmm.act = 0; lmmOptsFill(); } });
@@ -22937,6 +22977,7 @@ function lmmRenderLiveDemo(body) {
     const c = e.target.closest && e.target.closest('.lmm-clear'); if (c) { e.preventDefault(); lmmPickLive(+c.dataset.i, ''); }
   });
   wrap.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('.lmm-qclear')) { clearTimeout(_lmmQT); qApply('', true); return; }
     const t = e.target.closest && e.target.closest('.lmm-subtab');
     if (t) { lmmSub = t.dataset.sub; lmmOptsClose(); lmmRender(); return; }
     const b = e.target.closest && e.target.closest('.lmm-act-btn');
