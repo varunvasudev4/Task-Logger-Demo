@@ -22764,6 +22764,7 @@ function lmSwitchTab(k) {
   if (lmActiveTab === LMS_TAB && k !== LMS_TAB) { try { lmsClear(); } catch (e) {} }   // leaving Search on Code drops its results
   try { lmmCloseAll(); } catch (e) {}
   lmActiveTab = k;
+  if (k === LMP_TAB && lmpSel) { try { lmpPopulate(true); } catch (e) { console.warn('Projects auto-fill failed', e); } }   // refresh the project table from the current Function / Change log data
   if (k === LMS_TAB || k === LMM_TAB || k === LMP_TAB) { lmRenderAll(); return; }
   const s = lmGetState(k); s.fromTouched = false; s.toTouched = false;   // date range re-defaults on every tab visit
   lmRenderAll();
@@ -22865,7 +22866,6 @@ function lmpRender() {
     <div class="lmp-bar">
       <div class="lmp-info"><span class="lmm-title">${esc(lmpSel)}</span><span class="lmm-count" id="lmp-count"></span></div>
       <div class="log-header-actions">
-        <button type="button" class="btn" onclick="lmpPopulate()" title="Fill this table from the Function log + Change log records of ${esc(lmpSel)} tasks, using the Live / Demo mapping"><i class="ti ti-wand"></i> Fill from change log</button>
         <button type="button" class="btn btn-primary" onclick="lmpAddRow()" title="Add an empty row to ${esc(lmpSel)}"><i class="ti ti-plus"></i> Add row</button>
         <button type="button" class="btn" id="lmp-copy-btn" onclick="lmpCopy(this)"><i class="ti ti-clipboard-copy"></i> Copy</button>
         <button type="button" class="btn btn-danger" id="lmp-del-btn" onclick="lmpDeleteSelected()" disabled><i class="ti ti-trash"></i> Delete</button>
@@ -22972,7 +22972,7 @@ function lmpDeleteSelected() {
     lmpRender();
   }, 'Delete');
 }
-// ── Fill from change log (Projects tab) ─────────────────────────────────────────────────────────────
+// ── Auto-fill from change log (Projects tab: runs by itself when a project is picked / the tab is opened) ─────────────────────────────────────────────────────────────
 // Reads the Function log (Function Columns = new function) and Change log (Change Columns = change) records that are
 // linked to tasks of the selected project, sorts each function into Demo / Live with the Live / Demo mapping, and
 // writes ONE row per Demo function (its mapped Live function is filled in too, whichever side changed) or per
@@ -22993,13 +22993,14 @@ function lmpRecProject(rec) {
   const ent = logEntries.find(e => e && e.project && ((linkId != null && ((e.taskId != null && String(e.taskId) === String(linkId)) || ('e' + e.startTs) === String(linkId))) || (sid && e.taskSyncId === sid)));
   return ent ? String(ent.project).trim() : null;
 }
-function lmpPopulate() {
+function lmpPopulate(silent) {
   if (!lmpSel) return;
+  const say = m => { if (!silent) alert(m); };
   const pc = getLambdaColumns(LAMBDA_PROJECT_STORE), pk = k => pc.find(c => c.key === k) || null;
   const catC = pk('prj_category'), demoC = pk('prj_demo_lambda'), liveC = pk('prj_live_lambda'), notesC = pk('prj_notes'), dateC = pk('prj_live_date'), statC = pk('prj_status');
-  if (!demoC || !liveC) { alert('The Project Columns master needs the Demo Lambda (prj_demo_lambda) and Live Lambda (prj_live_lambda) columns.'); return; }
+  if (!demoC || !liveC) { say('The Project Columns master needs the Demo Lambda (prj_demo_lambda) and Live Lambda (prj_live_lambda) columns.'); return; }
   const fk = 'lambdaFunctionColumns', ck = 'lambdaChangeColumns', fCols = getLambdaColumns(fk), cCols = getLambdaColumns(ck), nc = lcdNameCols();
-  if (!nc.fn || !nc.ch) { alert('Function Columns / Change Columns need a Name column.'); return; }
+  if (!nc.fn || !nc.ch) { say('Function Columns / Change Columns need a Name column.'); return; }
   const fdc = lcdDateCol(fCols), cdc = lcdDateCol(cCols), lo = x => String(x || '').toLowerCase();
   const descC = cCols.find(c => c.key === 'chg_change') || cCols.find(c => c !== nc.ch && c !== cdc && /change|descr|summary|detail|remark|note/.test(lo(c.label)));
   const base = n => lcdBaseName(n).trim().toLowerCase();
@@ -23022,7 +23023,7 @@ function lmpPopulate() {
     g.acts.push({ iso: iso, change: !!isChange, text: text });
   });
   grab(fk, nc.fn, fdc, false); grab(ck, nc.ch, cdc, true);
-  if (!fns.size) { alert('No Function / Change log records linked to tasks of ' + lmpSel + ' were found.' + (unlinked ? '\n(' + unlinked + ' record(s) are not linked to any task, so their project is unknown.)' : '')); return; }
+  if (!fns.size) { say('No Function / Change log records linked to tasks of ' + lmpSel + ' were found.' + (unlinked ? '\n(' + unlinked + ' record(s) are not linked to any task, so their project is unknown.)' : '')); return; }
   // units: one per Demo function (with its mapped Live), plus Live-only functions
   const units = new Map(), skipped = [];
   const unit = (key, demo, live) => { let u = units.get(key); if (!u) { u = { demo: demo, live: live, bases: new Set(), dActs: [], lActs: [] }; units.set(key, u); } return u; };
@@ -23075,12 +23076,13 @@ function lmpPopulate() {
     }
     if (touched) { row.updatedAt = now; if (isNew) added++; else updated++; }
   });
+  if (silent && !added && !updated) return;   // auto-run: nothing new, leave the table and store alone
   try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the changes (browser storage may be full).'); return; }
-  lmpRender();
+  if (silent) return;   // auto-run: the caller renders the table
   const msg = [added + ' row(s) added, ' + updated + ' updated. Live Date: ' + orange + ' orange (last change on Demo), ' + green + ' green (last change on Live).'];
   if (skipped.length) msg.push('Not Demo / Live (skipped): ' + skipped.join(', ') + '.');
   if (unlinked) msg.push(unlinked + ' record(s) not linked to a task were ignored.');
-  alert(msg.join('\n'));
+  say(msg.join('\n'));
 }
 // ── Text-area cells of the project table: click opens the full text ─────────────────────────────────
 // Phone (≤ 760px wide, not tablet / landscape mode): the same full-screen editor look as the task-card text areas.
