@@ -22876,10 +22876,10 @@ function lmmEffectiveMap(info) {
 }
 // Last-modified date per function name (lower case) for the Mapped table: the newest Date of the Change Columns
 // records whose Name matches (same match as History); when the function has no change record, the date its Function
-// Columns record was created (its Date column, else the time it was added). { iso, src: 'change' | 'created' }
+// Columns record was created (its Date column; blank when it has none). { iso, src: 'change' | 'created' }
 function lmmModMap() {
   const fk = 'lambdaFunctionColumns', ck = 'lambdaChangeColumns';
-  const fnCols = getLambdaColumns(fk), chCols = getLambdaColumns(ck), nc = lcdNameCols(), dc = lcdDateCol(chCols);
+  const fnCols = getLambdaColumns(fk), chCols = getLambdaColumns(ck), nc = lcdNameCols(), dc = lcdDateCol(chCols), fdc = lcdDateCol(fnCols);
   const norm = v => String(v == null ? '' : v).trim().toLowerCase();
   const out = new Map();
   if (nc.ch && dc) readLambdaStore(ck).forEach(r => {
@@ -22896,7 +22896,7 @@ function lmmModMap() {
       const k = norm(r.values[nc.fn.key]); if (!k || seen.has(k)) return;
       seen.add(k);
       if (out.has(k)) return;   // has a change log date
-      const iso = lmRecordDate(r, fnCols);
+      const iso = fdc ? lmParseDate(r.values[fdc.key], fdc) : '';   // only the record's own Date value; never the import time
       if (iso) out.set(k, { iso: iso, src: 'created' });
     });
   }
@@ -22953,7 +22953,7 @@ function lmmRenderLiveDemo(body) {
   const modIso = n => { const m = n ? modMap.get(String(n).trim().toLowerCase()) : null; return m ? m.iso : ''; };
   const modTd = n => {
     const m = n ? modMap.get(String(n).trim().toLowerCase()) : null;
-    if (!m) return `<td class="lmm-date">—</td>`;
+    if (!m) return `<td class="lmm-date"></td>`;
     return `<td class="lmm-date" title="${m.src === 'change' ? 'Latest change log date' : 'No change log — date the function was created'}">${esc(formatCustomDate(m.iso, modMap.fmt))}</td>`;
   };
   // Header sort (Mapped / Individuals): click a header = ascending, again = descending, again = back to the default order.
