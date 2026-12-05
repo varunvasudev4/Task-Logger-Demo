@@ -867,6 +867,12 @@ textarea.lmp-cell { resize: vertical; min-height: 32px; line-height: 1.35; overf
 .lmp-cell.invalid { border-color: var(--red-mid); }
 button.lmp-ms { text-align: left; cursor: pointer; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 .lmp-ph { color: var(--text-tertiary); }
+/* Text-area cells (Notes / Next): one line in the table, full text in a popup (desktop / tablet) or the full-screen editor (phone) */
+button.lmp-note { display: block; text-align: left; cursor: pointer; min-height: 32px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Live Date colour: orange = last change was on Demo (Live still to deploy), green = last change was on Live (deployed) */
+.lmp-cell.lmp-dt-demo { color: var(--amber-dark); background: color-mix(in srgb, #f59e0b 22%, var(--bg)); border-color: var(--amber-mid); font-weight: 600; }
+.lmp-cell.lmp-dt-live { color: var(--green-dark); background: color-mix(in srgb, #22c55e 20%, var(--bg)); border-color: var(--green-mid); font-weight: 600; }
+.lmpn-ta { width: 100%; box-sizing: border-box; min-height: 240px; resize: vertical; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
 .lmp-chk { width: 18px; height: 18px; margin-top: 7px; cursor: pointer; }
 .lmp-pop { max-height: 280px; min-width: 200px; padding: 4px; }
 .lmp-pop-opt { display: flex; align-items: center; gap: 8px; }
@@ -22859,7 +22865,7 @@ function lmpRender() {
     <div class="lmp-bar">
       <div class="lmp-info"><span class="lmm-title">${esc(lmpSel)}</span><span class="lmm-count" id="lmp-count"></span></div>
       <div class="log-header-actions">
-        <button type="button" class="btn" onclick="lmpPopulate()" title="Fill this table from the Function / Change log records linked to ${esc(lmpSel)} tasks, using the Live / Demo mapping"><i class="ti ti-wand"></i> Fill from change log</button>
+        <button type="button" class="btn" onclick="lmpPopulate()" title="Fill this table from the Function log + Change log records of ${esc(lmpSel)} tasks, using the Live / Demo mapping"><i class="ti ti-wand"></i> Fill from change log</button>
         <button type="button" class="btn btn-primary" onclick="lmpAddRow()" title="Add an empty row to ${esc(lmpSel)}"><i class="ti ti-plus"></i> Add row</button>
         <button type="button" class="btn" id="lmp-copy-btn" onclick="lmpCopy(this)"><i class="ti ti-clipboard-copy"></i> Copy</button>
         <button type="button" class="btn btn-danger" id="lmp-del-btn" onclick="lmpDeleteSelected()" disabled><i class="ti ti-trash"></i> Delete</button>
@@ -22871,7 +22877,7 @@ function lmpRender() {
   const tbl = document.getElementById('lmp-table');
   tbl.addEventListener('change', lmpOnChange);
   tbl.addEventListener('input', lmpOnInput);
-  tbl.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.lmp-ms'); if (b) lmpPopOpen(b); });
+  tbl.addEventListener('click', e => { const n = e.target.closest && e.target.closest('.lmp-note'); if (n) { lmpNoteOpen(n); return; } const b = e.target.closest && e.target.closest('.lmp-ms'); if (b) lmpPopOpen(b); });
   tbl.querySelectorAll('textarea.lmp-cell').forEach(lmpGrow);
   const sc = body.querySelector('.lmp-scroll'); if (sc) { sc.scrollTop = top; sc.scrollLeft = left; sc.addEventListener('scroll', lmpPopClose, { passive: true }); }
   lmpSyncUi();
@@ -22879,15 +22885,15 @@ function lmpRender() {
 function lmpRowHtml(r, cols) {
   const v = r.values || {}, on = lmpSelected.has(r.id);
   return `<tr data-id="${esc(r.id)}" class="${on ? 'lmp-row-selected' : ''}"><td class="lmp-cb"><input type="checkbox" class="lmp-rcb" ${on ? 'checked' : ''} aria-label="Select row" /></td>` +
-    cols.map(c => `<td>${lmpCellHtml(c, v[c.key])}</td>`).join('') + `</tr>`;
+    cols.map(c => `<td>${lmpCellHtml(c, v[c.key], r)}</td>`).join('') + `</tr>`;
 }
 // One editor per column type (what the Project Columns master says): the cell is the input.
-function lmpCellHtml(c, raw) {
+function lmpCellHtml(c, raw, rec) {
   const val = raw == null ? '' : String(raw);
   const a = `data-k="${esc(c.key)}" aria-label="${esc(c.label)}"`, cls = 'lm-input lmp-cell';
-  if (c.type === 'textarea') return `<textarea class="${cls}" ${a} rows="${c.rows > 0 ? c.rows : 2}">${esc(val)}</textarea>`;
+  if (c.type === 'textarea') return `<button type="button" class="${cls} lmp-note" ${a} data-val="${esc(val)}" title="${esc(val.replace(/\s+/g, ' ').trim())}">${val.trim() ? esc(val.replace(/\s+/g, ' ').trim()) : '<span class="lmp-ph">— add —</span>'}</button>`;
   if (c.type === 'number') return `<input class="${cls}" ${a} type="number" step="any" value="${esc(val)}" />`;
-  if (c.type === 'date') return `<input class="${cls}" ${a} type="date" value="${esc(lmParseDate(val, c) || '')}" />`;
+  if (c.type === 'date') { const k = (c.key === 'prj_live_date' && val && rec && rec.values) ? rec.values._lastKind : ''; return `<input class="${cls}${k === 'demo' ? ' lmp-dt-demo' : k === 'live' ? ' lmp-dt-live' : ''}" ${a} type="date" value="${esc(lmParseDate(val, c) || '')}" />`; }
   if (c.type === 'checkbox') return `<input class="lmp-chk" ${a} type="checkbox" ${/^(yes|true|1|y)$/i.test(val.trim()) ? 'checked' : ''} />`;
   if (c.type === 'list') {
     const opts = ((masters.customLists && masters.customLists[c.listSource]) || []).slice();
@@ -22901,7 +22907,7 @@ function lmpCellHtml(c, raw) {
 function lmpGrow(t) { t.style.height = 'auto'; if (t.scrollHeight > t.clientHeight) t.style.height = Math.min(t.scrollHeight + 2, 420) + 'px'; }
 function lmpValueOf(el, c) {
   if (c.type === 'checkbox') return el.checked ? 'Yes' : '';
-  if (c.type === 'multilist') return el.dataset.val || '';
+  if (c.type === 'multilist' || c.type === 'textarea') return el.dataset.val || '';
   return String(el.value == null ? '' : el.value).trim();
 }
 function lmpCommit(id, el) {
@@ -22912,6 +22918,7 @@ function lmpCommit(id, el) {
   if (!rec.values || typeof rec.values !== 'object') rec.values = {};
   if (String(rec.values[c.key] == null ? '' : rec.values[c.key]) === nv) return;
   rec.values[c.key] = nv;
+  if (c.key === 'prj_live_date') { delete rec.values._lastKind; el.classList.remove('lmp-dt-demo', 'lmp-dt-live'); }   // a hand-edited date no longer says Demo / Live
   try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the change (browser storage may be full).'); }
 }
 function lmpOnInput(e) {
@@ -22966,15 +22973,18 @@ function lmpDeleteSelected() {
   }, 'Delete');
 }
 // ── Fill from change log (Projects tab) ─────────────────────────────────────────────────────────────
-// Reads the Function Columns (new function) and Change Columns (change) records that are linked to tasks of the
-// selected project, sorts each function into Demo / Live with the Live / Demo mapping, and writes the table:
-//   • Demo function new / changed  → row gets the Demo Lambda + its mapped Live Lambda; if a demo change is not in
-//                                    Live yet (no later Live change record), Live Date is cleared (= Live needs a
-//                                    deploy) and the change log text of those changes is added to Notes, comma separated.
-//   • Live function with no Demo   → row gets the Live Lambda only (nothing else touched).
-//   • Demo change followed by a Live change (same day or later) = already applied: names kept, Live Date and Notes untouched.
-// Existing rows are matched by Demo / Live name and updated (blank cells filled, notes only get texts they lack),
-// so running it again never duplicates anything.
+// Reads the Function log (Function Columns = new function) and Change log (Change Columns = change) records that are
+// linked to tasks of the selected project, sorts each function into Demo / Live with the Live / Demo mapping, and
+// writes ONE row per Demo function (its mapped Live function is filled in too, whichever side changed) or per
+// Live-only function (Live Lambda only):
+//   • Category   : New when the function has no earlier record under another project, Changes when it was used for
+//                  another project before. Only filled when blank, so a Category you picked (e.g. Config Only) stays.
+//   • Live Date  : date of the last change (Demo or Live) — orange when that last change is on Demo (Live still to
+//                  deploy), green when it is on Live. A Live change on the same day or later wins. Editing the date by
+//                  hand removes the colour.
+//   • Status     : ticked when the last change is on Live (deployed), unticked when it is on Demo.
+//   • Notes      : change log text of the Demo changes not yet in Live, comma separated (only texts the cell lacks).
+// Existing rows are matched by Demo / Live name, so running it again never duplicates anything.
 function lmpRecProject(rec) {
   const linkId = rec.taskId, sid = rec.taskSyncId || lamOwnerSyncId(rec);
   if (linkId == null && !sid) return null;
@@ -22986,7 +22996,7 @@ function lmpRecProject(rec) {
 function lmpPopulate() {
   if (!lmpSel) return;
   const pc = getLambdaColumns(LAMBDA_PROJECT_STORE), pk = k => pc.find(c => c.key === k) || null;
-  const demoC = pk('prj_demo_lambda'), liveC = pk('prj_live_lambda'), notesC = pk('prj_notes'), dateC = pk('prj_live_date');
+  const catC = pk('prj_category'), demoC = pk('prj_demo_lambda'), liveC = pk('prj_live_lambda'), notesC = pk('prj_notes'), dateC = pk('prj_live_date'), statC = pk('prj_status');
   if (!demoC || !liveC) { alert('The Project Columns master needs the Demo Lambda (prj_demo_lambda) and Live Lambda (prj_live_lambda) columns.'); return; }
   const fk = 'lambdaFunctionColumns', ck = 'lambdaChangeColumns', fCols = getLambdaColumns(fk), cCols = getLambdaColumns(ck), nc = lcdNameCols();
   if (!nc.fn || !nc.ch) { alert('Function Columns / Change Columns need a Name column.'); return; }
@@ -22999,50 +23009,65 @@ function lmpPopulate() {
   Object.keys(map).forEach(d => liveToDemo.set(base(map[d]), d));
   const kindOf = name => { const b = base(name); if (demoOf.has(b)) return 'demo'; if (liveOf.has(b)) return 'live'; if (/demo/.test(b)) return 'demo'; if (/live/.test(b)) return 'live'; return ''; };
   const proj = lmpSel.toLowerCase();
-  const fns = new Map(); let unlinked = 0;
+  const fns = new Map(), everywhere = new Map(); let unlinked = 0;   // everywhere: base → [{ project, iso }] over ALL projects
   const grab = (store, nameCol, dateCol, isChange) => readLambdaStore(store).forEach(r => {
     if (!r || !r.values) return;
     const name = lcdRecName(r, nameCol); if (!name) return;
     const rp = lmpRecProject(r); if (rp == null) { unlinked++; return; }
+    const b = base(name), iso = dateCol ? lmParseDate(r.values[dateCol.key], dateCol) : '';
+    let ev = everywhere.get(b); if (!ev) { ev = []; everywhere.set(b, ev); } ev.push({ project: rp.toLowerCase(), iso: iso });
     if (rp.toLowerCase() !== proj) return;
-    const b = base(name); let g = fns.get(b); if (!g) { g = { name: lcdBaseName(name).trim(), acts: [] }; fns.set(b, g); }
-    const iso = dateCol ? lmParseDate(r.values[dateCol.key], dateCol) : '';
+    let g = fns.get(b); if (!g) { g = { name: lcdBaseName(name).trim(), acts: [] }; fns.set(b, g); }
     const text = (isChange && descC && r.values[descC.key] != null) ? String(r.values[descC.key]).replace(/\s*[\r\n]+\s*/g, ' ').trim() : '';
     g.acts.push({ iso: iso, change: !!isChange, text: text });
   });
   grab(fk, nc.fn, fdc, false); grab(ck, nc.ch, cdc, true);
-  if (!fns.size) { alert('No Function / Change records linked to tasks of ' + lmpSel + ' were found.' + (unlinked ? '\n(' + unlinked + ' record(s) are not linked to any task, so their project is unknown.)' : '')); return; }
+  if (!fns.size) { alert('No Function / Change log records linked to tasks of ' + lmpSel + ' were found.' + (unlinked ? '\n(' + unlinked + ' record(s) are not linked to any task, so their project is unknown.)' : '')); return; }
   // units: one per Demo function (with its mapped Live), plus Live-only functions
   const units = new Map(), skipped = [];
-  const unit = (key, demo, live) => { let u = units.get(key); if (!u) { u = { demo: demo, live: live, dActs: [], lActs: [] }; units.set(key, u); } return u; };
+  const unit = (key, demo, live) => { let u = units.get(key); if (!u) { u = { demo: demo, live: live, bases: new Set(), dActs: [], lActs: [] }; units.set(key, u); } return u; };
   fns.forEach((g, b) => {
     const k = kindOf(g.name);
     if (k === 'demo') {
-      const dn = demoOf.get(b) || g.name, live = map[dn.toLowerCase()] || '';
-      unit('d:' + b, dn, live).dActs.push(...g.acts);
+      const dn = demoOf.get(b) || g.name, live = map[dn.toLowerCase()] || '', u = unit('d:' + b, dn, live);
+      u.bases.add(b); if (live) u.bases.add(base(live)); u.dActs.push(...g.acts);
     } else if (k === 'live') {
       const dLow = liveToDemo.get(b);
-      if (dLow) { const dn = demoOf.get(base(dLow)) || dLow; unit('d:' + base(dLow), dn, liveOf.get(b) || g.name).lActs.push(...g.acts); }
-      else unit('l:' + b, '', liveOf.get(b) || g.name).lActs.push(...g.acts);
+      if (dLow) { const dn = demoOf.get(base(dLow)) || dLow, u = unit('d:' + base(dLow), dn, liveOf.get(b) || g.name); u.bases.add(b); u.bases.add(base(dLow)); u.lActs.push(...g.acts); }
+      else { const u = unit('l:' + b, '', liveOf.get(b) || g.name); u.bases.add(b); u.lActs.push(...g.acts); }
     } else skipped.push(g.name);
   });
+  const catOpts = (catC && catC.listSource && masters.customLists && masters.customLists[catC.listSource]) || [];
+  const catNew = catOpts.find(o => /^new/i.test(o)) || 'New', catChg = catOpts.find(o => /^change/i.test(o)) || 'Changes';
   const all = readLambdaStore(LAMBDA_PROJECT_STORE), now = Date.now();
   const rows = all.filter(r => r && r.project === lmpSel);
-  let added = 0, updated = 0, cleared = 0;
+  let added = 0, updated = 0, orange = 0, green = 0;
   const uniq = a => { const seen = new Set(); return a.filter(x => { const l = x.toLowerCase(); if (!x || seen.has(l)) return false; seen.add(l); return true; }); };
   units.forEach(u => {
     const dl = u.demo.toLowerCase(), ll = u.live.toLowerCase();
     let row = rows.find(r => { const v = r.values || {}; return (dl && String(v[demoC.key] || '').trim().toLowerCase() === dl) || (!u.demo && ll && String(v[liveC.key] || '').trim().toLowerCase() === ll); });
+    const dated = u.dActs.map(a => ({ iso: a.iso, kind: 'demo' })).concat(u.lActs.map(a => ({ iso: a.iso, kind: 'live' }))).filter(a => a.iso);
+    dated.sort((a, b) => a.iso.localeCompare(b.iso) || (a.kind === 'live' ? 1 : 0) - (b.kind === 'live' ? 1 : 0));
+    const last = dated.length ? dated[dated.length - 1] : null;   // newest change; Live wins a tie with Demo
     const liveLatest = u.lActs.map(a => a.iso).filter(Boolean).sort().pop() || '';
     const pending = u.demo ? u.dActs.filter(a => !liveLatest || !a.iso || a.iso > liveLatest) : [];
     const texts = uniq(pending.filter(a => a.change).sort((a, b) => (a.iso || '').localeCompare(b.iso || '')).map(a => a.text));
+    // New = no record of this function under another project before this project's first one; Changes = used for another project earlier
+    const mine = u.dActs.concat(u.lActs).map(a => a.iso).filter(Boolean).sort()[0] || '';
+    let usedBefore = false;
+    u.bases.forEach(b => (everywhere.get(b) || []).forEach(e => { if (e.project !== proj && e.iso && (!mine || e.iso <= mine)) usedBefore = true; }));
     let isNew = false;
     if (!row) { isNew = true; row = { id: 'lm_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 7), project: lmpSel, values: {}, createdAt: now, updatedAt: now }; all.push(row); rows.push(row); }
     if (!row.values || typeof row.values !== 'object') row.values = {};
-    const v = row.values; let touched = isNew;
-    const setIfBlank = (c, val) => { if (c && val && !String(v[c.key] == null ? '' : v[c.key]).trim()) { v[c.key] = val; touched = true; } };
-    setIfBlank(demoC, u.demo); setIfBlank(liveC, u.live);
-    if (pending.length && dateC && String(v[dateC.key] == null ? '' : v[dateC.key]).trim()) { v[dateC.key] = ''; touched = true; cleared++; }
+    const v = row.values, blank = c => !String(v[c.key] == null ? '' : v[c.key]).trim();
+    let touched = isNew;
+    const setIfBlank = (c, val) => { if (c && val && blank(c)) { v[c.key] = val; touched = true; } };
+    setIfBlank(demoC, u.demo); setIfBlank(liveC, u.live); setIfBlank(catC, usedBefore ? catChg : catNew);
+    if (last) {
+      if (dateC && (v[dateC.key] !== last.iso || v._lastKind !== last.kind)) { v[dateC.key] = last.iso; v._lastKind = last.kind; touched = true; }
+      if (statC) { const st = last.kind === 'live' ? 'Yes' : ''; if (String(v[statC.key] || '') !== st) { v[statC.key] = st; touched = true; } }
+      if (last.kind === 'live') green++; else orange++;
+    }
     if (texts.length && notesC) {
       const cur = String(v[notesC.key] == null ? '' : v[notesC.key]).trim(), curL = cur.toLowerCase();
       const add = texts.filter(t => curL.indexOf(t.toLowerCase()) === -1);
@@ -23052,10 +23077,70 @@ function lmpPopulate() {
   });
   try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the changes (browser storage may be full).'); return; }
   lmpRender();
-  const msg = [added + ' row(s) added, ' + updated + ' updated, Live Date cleared on ' + cleared + '.'];
+  const msg = [added + ' row(s) added, ' + updated + ' updated. Live Date: ' + orange + ' orange (last change on Demo), ' + green + ' green (last change on Live).'];
   if (skipped.length) msg.push('Not Demo / Live (skipped): ' + skipped.join(', ') + '.');
   if (unlinked) msg.push(unlinked + ' record(s) not linked to a task were ignored.');
   alert(msg.join('\n'));
+}
+// ── Text-area cells of the project table: click opens the full text ─────────────────────────────────
+// Phone (≤ 760px wide, not tablet / landscape mode): the same full-screen editor look as the task-card text areas.
+// Desktop / tablet: a popup. Both save into the row as you type.
+let _lmpn = null;   // { id, key, ov, phone }
+function lmpNoteSet(id, key, val) {
+  const all = readLambdaStore(LAMBDA_PROJECT_STORE), rec = all.find(r => r && r.id === id); if (!rec) return;
+  if (!rec.values || typeof rec.values !== 'object') rec.values = {};
+  if (String(rec.values[key] == null ? '' : rec.values[key]) === val) return;
+  rec.values[key] = val;
+  try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the change (browser storage may be full).'); return; }
+  const b = document.querySelector('#lmp-table tr[data-id="' + id + '"] .lmp-note[data-k="' + key + '"]');
+  if (b) { const one = val.replace(/\s+/g, ' ').trim(); b.dataset.val = val; b.title = one; if (one) b.textContent = one; else b.innerHTML = '<span class="lmp-ph">— add —</span>'; }
+}
+function lmpNoteClose() {
+  const s = _lmpn; if (!s) return; _lmpn = null;
+  clearTimeout(s.t);
+  const ta = s.ov.querySelector('textarea'); if (ta) lmpNoteSet(s.id, s.key, ta.value);
+  if (s.vv && window.visualViewport) { window.visualViewport.removeEventListener('resize', s.vv); window.visualViewport.removeEventListener('scroll', s.vv); }
+  if (s.phone) document.body.style.overflow = s.prevOverflow || '';
+  s.ov.remove();
+}
+function lmpNoteOpen(btn) {
+  if (_lmpn) return;
+  const tr = btn.closest('tr[data-id]'); if (!tr) return;
+  const id = tr.dataset.id, key = btn.dataset.k, col = getLambdaColumnByKey(LAMBDA_PROJECT_STORE, key); if (!col) return;
+  const rec = readLambdaStore(LAMBDA_PROJECT_STORE).find(r => r && r.id === id), v = (rec && rec.values) || {};
+  const val = v[key] == null ? '' : String(v[key]);
+  const title = String(v.prj_demo_lambda || v.prj_live_lambda || lmpSel).trim() || lmpSel;
+  const root = document.documentElement.classList, phone = window.innerWidth <= 760 && !root.contains('ttl-tab') && !root.contains('ttl-ls');
+  const ov = document.createElement('div'), st = { id: id, key: key, ov: ov, phone: phone };
+  const chips = ['prj_category', 'prj_live_date'].map(k => { const c = getLambdaColumnByKey(LAMBDA_PROJECT_STORE, k), x = c && v[k] ? lmDisplayValue(c, v[k]) : ''; return x ? `<span class="tcfs-chip"><b>${esc(c.label)}</b>${esc(x)}</span>` : ''; }).join('');
+  if (phone) {
+    ov.className = 'tcfs open';
+    ov.innerHTML = `<div class="tcfs-head"><div class="tcfs-row1"><div class="tcfs-title">${esc(title)}</div></div>${chips ? `<div class="tcfs-chips">${chips}</div>` : ''}</div>
+      <div class="tcfs-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>${esc(col.label)} · ${esc(lmpSel)}</span><span style="display:flex;gap:8px">
+        <button type="button" class="tcfs-btn tcfs-copy" title="Copy"><i class="ti ti-clipboard-copy"></i></button><button type="button" class="tcfs-btn primary tcfs-done">Done</button></span></div>
+      <textarea class="tcfs-ta" spellcheck="false"></textarea>`;
+    st.prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    if (window.visualViewport) { st.vv = () => { ov.style.height = window.visualViewport.height + 'px'; ov.style.top = window.visualViewport.offsetTop + 'px'; }; window.visualViewport.addEventListener('resize', st.vv); window.visualViewport.addEventListener('scroll', st.vv); st.vv(); }
+    ov.querySelector('.tcfs-done').addEventListener('click', lmpNoteClose);
+  } else {
+    ov.className = 'modal-overlay';
+    ov.innerHTML = `<div class="modal" style="max-width:640px;width:100%"><div class="modal-header"><div class="modal-title"><i class="ti ti-notes" style="vertical-align:-2px;margin-right:6px;color:var(--purple-mid)"></i>${esc(title)} · ${esc(col.label)}</div>
+      <button class="btn-icon lmpn-x" title="Close" aria-label="Close"><i class="ti ti-x"></i></button></div>
+      <div class="modal-body">${chips ? `<div class="tcfs-chips" style="margin:0 0 10px">${chips}</div>` : ''}<textarea class="lm-input lmpn-ta" spellcheck="false"></textarea></div>
+      <div class="modal-footer"><button type="button" class="btn tcfs-copy"><i class="ti ti-clipboard-copy"></i> Copy</button><button type="button" class="btn btn-primary lmpn-done">Done</button></div></div>`;
+    ov.querySelector('.lmpn-x').addEventListener('click', lmpNoteClose); ov.querySelector('.lmpn-done').addEventListener('click', lmpNoteClose);
+    ov.addEventListener('mousedown', e => { if (e.target === ov) lmpNoteClose(); });
+  }
+  document.body.appendChild(ov); _lmpn = st;
+  const ta = ov.querySelector('textarea'); ta.value = val;
+  ta.addEventListener('input', () => { clearTimeout(st.t); st.t = setTimeout(() => lmpNoteSet(id, key, ta.value), 500); });
+  ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lmpNoteClose(); } });
+  ov.querySelector('.tcfs-copy').addEventListener('click', function () {
+    const b = this, done = () => { b.classList.add('copied'); setTimeout(() => b.classList.remove('copied'), 1500); };
+    if (!ta.value) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done).catch(() => rteFallbackCopy(ta.value, done)); else rteFallbackCopy(ta.value, done);
+  });
+  setTimeout(() => { try { ta.focus({ preventScroll: true }); const n = ta.value.length; ta.setSelectionRange(n, n); } catch (e) {} }, phone ? 280 : 30);
 }
 function lmpCopy(btn) {
   const cols = getLambdaColumns(LAMBDA_PROJECT_STORE); if (!cols.length) return;
