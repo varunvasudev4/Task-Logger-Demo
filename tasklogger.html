@@ -825,6 +825,12 @@ html.is-touch .pending-card-actions { opacity: 1; }
 .lmm-table th { text-align: left; font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-tertiary); padding: 6px 10px; border-bottom: 1px solid var(--border-md); position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .lmm-table td { padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text-primary); vertical-align: middle; overflow-wrap: anywhere; }
 .lmm-table td.lmm-demo { width: 50%; }
+.lmm-table:has(td.lmm-date) { max-width: 980px; }
+.lmm-table th.lmm-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+.lmm-table th.lmm-sortable:hover, .lmm-table th.lmm-sorted { color: var(--text-primary); }
+.lmm-table th .lmm-arr { font-size: 9px; opacity: 0.6; }
+.lmm-table th.lmm-sorted .lmm-arr { opacity: 1; color: var(--blue-mid); }
+.lmm-table td.lmm-date { width: 1%; white-space: nowrap; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .lmm-table td.lmm-type, .lmm-table td.lmm-stat { width: 1%; white-space: nowrap; }
 .lmm-sel { width: 100%; min-width: 110px; box-sizing: border-box; cursor: pointer; }
 .lmm-combo { position: relative; display: flex; align-items: center; }
@@ -22853,6 +22859,7 @@ function lmmStatusCol() {
 }
 let lmmSub = 'mapped';   // sub tab: 'mapped' | 'ind' | 'tobe' | 'na' | 'unm'
 let lmmQuery = '';       // common keyword search shared by all Live / Demo Mapping tabs
+let lmmSortSt = { mapped: null, ind: null };   // header sort of the Mapped / Individuals tables: { k, dir:'asc'|'desc' } or null (default order)
 let _lmmQT = null;       // debounce timer of the search box
 let _lmmLastSub = '';
 let _lmmData = null;   // { demo, live, unm, ind, naOther, red, map (effective: demo lower → live name) } of the table on screen
@@ -22866,6 +22873,35 @@ function lmmEffectiveMap(info) {
     used.add(l); map[d.toLowerCase()] = liveByLower.get(l);
   });
   return map;
+}
+// Last-modified date per function name (lower case) for the Mapped table: the newest Date of the Change Columns
+// records whose Name matches (same match as History); when the function has no change record, the date its Function
+// Columns record was created (its Date column, else the time it was added). { iso, src: 'change' | 'created' }
+function lmmModMap() {
+  const fk = 'lambdaFunctionColumns', ck = 'lambdaChangeColumns';
+  const fnCols = getLambdaColumns(fk), chCols = getLambdaColumns(ck), nc = lcdNameCols(), dc = lcdDateCol(chCols);
+  const norm = v => String(v == null ? '' : v).trim().toLowerCase();
+  const out = new Map();
+  if (nc.ch && dc) readLambdaStore(ck).forEach(r => {
+    if (!r || !r.values) return;
+    const k = norm(r.values[nc.ch.key]); if (!k) return;
+    const iso = lmParseDate(r.values[dc.key], dc); if (!iso) return;
+    const cur = out.get(k);
+    if (!cur || iso > cur.iso) out.set(k, { iso: iso, src: 'change' });
+  });
+  if (nc.fn) {
+    const seen = new Set();
+    readLambdaStore(fk).forEach(r => {
+      if (!r || !r.values) return;
+      const k = norm(r.values[nc.fn.key]); if (!k || seen.has(k)) return;
+      seen.add(k);
+      if (out.has(k)) return;   // has a change log date
+      const iso = lmRecordDate(r, fnCols);
+      if (iso) out.set(k, { iso: iso, src: 'created' });
+    });
+  }
+  out.fmt = (dc && dc.dateFormat) || 'DD-MM-YYYY';
+  return out;
 }
 function lmmRenderLiveDemo(body) {
   const info = lmmCollect(), map = lmmEffectiveMap(info), raw = lamLdRead();
@@ -22913,12 +22949,34 @@ function lmmRenderLiveDemo(body) {
   const restoreBtn = (k, title) => `<td class="lmm-act"><button type="button" class="lmm-act-btn" data-act="restorek" data-k="${esc(k)}" title="${title}"><i class="ti ti-arrow-back-up"></i> Restore</button></td>`;
   const typeSel = (o) => `<td class="lmm-type"><select class="lm-input lmm-sel" data-k="${esc(o.name.toLowerCase())}" data-field="type" aria-label="Live or Demo"><option value=""${o.type ? '' : ' selected'}>Select…</option><option value="live"${o.type === 'live' ? ' selected' : ''}>Live</option><option value="demo"${o.type === 'demo' ? ' selected' : ''}>Demo</option></select></td>`;
   const stSel = (o) => `<td class="lmm-stat"><select class="lm-input lmm-sel" data-k="${esc(o.name.toLowerCase())}" data-field="status" aria-label="Mapping status"><option value="" selected>Select…</option><option value="na">No mapping available</option><option value="avail">Mapping available</option><option value="ind">Individual</option></select></td>`;
+  const modMap = lmmModMap();
+  const modIso = n => { const m = n ? modMap.get(String(n).trim().toLowerCase()) : null; return m ? m.iso : ''; };
+  const modTd = n => {
+    const m = n ? modMap.get(String(n).trim().toLowerCase()) : null;
+    if (!m) return `<td class="lmm-date">—</td>`;
+    return `<td class="lmm-date" title="${m.src === 'change' ? 'Latest change log date' : 'No change log — date the function was created'}">${esc(formatCustomDate(m.iso, modMap.fmt))}</td>`;
+  };
+  // Header sort (Mapped / Individuals): click a header = ascending, again = descending, again = back to the default order.
+  const sortCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  const sortRows = (tab, rows, getters) => {
+    const st = lmmSortSt[tab], g = st && getters[st.k]; if (!g) return rows;
+    const dir = st.dir === 'desc' ? -1 : 1, isDate = st.k === 'dmod' || st.k === 'lmod' || st.k === 'mod';
+    return rows.map((r, n) => ({ r, n, v: g(r) })).sort((x, y) => {
+      if (isDate && (!x.v || !y.v)) return x.v === y.v ? x.n - y.n : (x.v ? -1 : 1);   // no date: always last
+      const c = isDate ? x.v.localeCompare(y.v) : sortCmp(String(x.v), String(y.v));
+      return c ? c * dir : x.n - y.n;
+    }).map(o => o.r);
+  };
+  const sth = (tab, k, label) => { const st = lmmSortSt[tab], on = st && st.k === k;
+    return `<th class="lmm-sortable${on ? ' lmm-sorted' : ''}" data-sort="${tab}:${k}" aria-sort="${on ? (st.dir === 'desc' ? 'descending' : 'ascending') : 'none'}" title="Click to sort">${label} <span class="lmm-arr">${on ? (st.dir === 'desc' ? '▼' : '▲') : '⇅'}</span></th>`; };
+  const mappedS = sortRows('mapped', mappedF, { demo: i => info.demo[i], live: i => map[info.demo[i].toLowerCase()] || '', dmod: i => modIso(info.demo[i]), lmod: i => modIso(map[info.demo[i].toLowerCase()]) });
+  const indS = sortRows('ind', indF, { name: o => o.name, type: o => typeLbl(o.type), mod: o => modIso(o.name) });
   let content = '';
   if (lmmSub === 'mapped') {
-    content = mappedF.length ? tbl('<th>Demo</th><th>Live</th>', mappedF.map(i => `<tr>${nm(info.demo[i])}${combo(i)}</tr>`).join(''))
+    content = mappedF.length ? tbl(sth('mapped', 'demo', 'Demo') + sth('mapped', 'live', 'Live') + sth('mapped', 'dmod', 'Demo modified') + sth('mapped', 'lmod', 'Live modified'), mappedS.map(i => `<tr>${nm(info.demo[i])}${combo(i)}${modTd(info.demo[i])}${modTd(map[info.demo[i].toLowerCase()])}</tr>`).join(''))
       : noMatch(mappedIdx.length) || `<div class="lm-empty">Nothing is mapped yet.<br>Link a Demo function to a Live function in <b>To be mapped</b> and it shows up here.</div>`;
   } else if (lmmSub === 'ind') {
-    content = indF.length ? tbl('<th>Function</th><th>Live / Demo</th><th></th>', indF.map(o => `<tr>${nm(o.name)}<td>${typeLbl(o.type)}</td>${restoreBtn(o.name.toLowerCase(), 'Move back to Not mapped')}</tr>`).join(''))
+    content = indF.length ? tbl(sth('ind', 'name', 'Function') + sth('ind', 'type', 'Live / Demo') + sth('ind', 'mod', 'Modified') + '<th></th>', indS.map(o => `<tr>${nm(o.name)}<td>${typeLbl(o.type)}</td>${modTd(o.name)}${restoreBtn(o.name.toLowerCase(), 'Move back to Not mapped')}</tr>`).join(''))
       : noMatch(info.ind.length) || `<div class="lm-empty">No individual functions yet.<br>Set the Mapping status of a function to <b>Individual</b> in the Not mapped table and it shows up here.</div>`;
   } else if (lmmSub === 'tobe') {
     content = toBeF.length ? tbl('<th>Demo</th><th>Live</th><th></th>', toBeF.map(i => `<tr>${nm(info.demo[i])}${combo(i)}` +
@@ -22978,6 +23036,12 @@ function lmmRenderLiveDemo(body) {
   });
   wrap.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('.lmm-qclear')) { clearTimeout(_lmmQT); qApply('', true); return; }
+    const sh = e.target.closest && e.target.closest('th.lmm-sortable');
+    if (sh) {
+      const pr = sh.dataset.sort.split(':'), cur = lmmSortSt[pr[0]];
+      lmmSortSt[pr[0]] = !cur || cur.k !== pr[1] ? { k: pr[1], dir: 'asc' } : (cur.dir === 'asc' ? { k: pr[1], dir: 'desc' } : null);
+      lmmOptsClose(); lmmRender(); return;
+    }
     const t = e.target.closest && e.target.closest('.lmm-subtab');
     if (t) { lmmSub = t.dataset.sub; lmmOptsClose(); lmmRender(); return; }
     const b = e.target.closest && e.target.closest('.lmm-act-btn');
