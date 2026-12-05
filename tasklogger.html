@@ -22918,6 +22918,8 @@ function lmpCommit(id, el) {
   if (!rec.values || typeof rec.values !== 'object') rec.values = {};
   if (String(rec.values[c.key] == null ? '' : rec.values[c.key]) === nv) return;
   rec.values[c.key] = nv;
+  if (!rec.values._manual || typeof rec.values._manual !== 'object') rec.values._manual = {};
+  rec.values._manual[c.key] = 1;   // hand-edited: the auto-fill must not overwrite this cell
   if (c.key === 'prj_live_date') { delete rec.values._lastKind; el.classList.remove('lmp-dt-demo', 'lmp-dt-live'); }   // a hand-edited date no longer says Demo / Live
   try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the change (browser storage may be full).'); }
 }
@@ -23065,14 +23067,18 @@ function lmpPopulate(silent) {
     const setIfBlank = (c, val) => { if (c && val && blank(c)) { v[c.key] = val; touched = true; } };
     setIfBlank(demoC, u.demo); setIfBlank(liveC, u.live); setIfBlank(catC, usedBefore ? catChg : catNew);
     if (last) {
-      if (dateC && (v[dateC.key] !== last.iso || v._lastKind !== last.kind)) { v[dateC.key] = last.iso; v._lastKind = last.kind; touched = true; }
-      if (statC) { const st = last.kind === 'live' ? 'Yes' : ''; if (String(v[statC.key] || '') !== st) { v[statC.key] = st; touched = true; } }
+      const man = (v._manual && typeof v._manual === 'object') ? v._manual : {};
+      // a date typed by hand (flagged, or filled with no Demo / Live colour) is never replaced
+      const dateManual = dateC && (man[dateC.key] || (String(v[dateC.key] || '').trim() && !v._lastKind));
+      if (dateC && !dateManual && (v[dateC.key] !== last.iso || v._lastKind !== last.kind)) { v[dateC.key] = last.iso; v._lastKind = last.kind; touched = true; }
+      if (statC && !man[statC.key]) { const st = last.kind === 'live' ? 'Yes' : ''; if (String(v[statC.key] || '') !== st) { v[statC.key] = st; touched = true; } }
       if (last.kind === 'live') green++; else orange++;
     }
     if (texts.length && notesC) {
       const cur = String(v[notesC.key] == null ? '' : v[notesC.key]).trim(), curL = cur.toLowerCase();
-      const add = texts.filter(t => curL.indexOf(t.toLowerCase()) === -1);
-      if (add.length) { v[notesC.key] = (cur ? cur.replace(/[,\s]+$/, '') + ', ' : '') + add.join(', '); touched = true; }
+      const seen = Array.isArray(v._noteSeen) ? v._noteSeen : [];
+      const add = texts.filter(t => curL.indexOf(t.toLowerCase()) === -1 && seen.indexOf(t.toLowerCase()) === -1);   // skip text already there or appended before (and then deleted by hand)
+      if (add.length) { v[notesC.key] = (cur ? cur.replace(/[,\s]+$/, '') + ', ' : '') + add.join(', '); v._noteSeen = seen.concat(add.map(t => t.toLowerCase())); touched = true; }
     }
     if (touched) { row.updatedAt = now; if (isNew) added++; else updated++; }
   });
@@ -23093,6 +23099,8 @@ function lmpNoteSet(id, key, val) {
   if (!rec.values || typeof rec.values !== 'object') rec.values = {};
   if (String(rec.values[key] == null ? '' : rec.values[key]) === val) return;
   rec.values[key] = val;
+  if (!rec.values._manual || typeof rec.values._manual !== 'object') rec.values._manual = {};
+  rec.values._manual[key] = 1;
   try { writeLambdaStore(LAMBDA_PROJECT_STORE, all); } catch (err) { alert('Could not save the change (browser storage may be full).'); return; }
   const b = document.querySelector('#lmp-table tr[data-id="' + id + '"] .lmp-note[data-k="' + key + '"]');
   if (b) { const one = val.replace(/\s+/g, ' ').trim(); b.dataset.val = val; b.title = one; if (one) b.textContent = one; else b.innerHTML = '<span class="lmp-ph">— add —</span>'; }
